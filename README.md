@@ -26,7 +26,7 @@ On an arm64 Debian 13 (trixie) system or container:
 ```sh
 apt install build-essential git ca-certificates pkg-config meson ninja-build cmake bison flex \
   python3-mako python3-yaml python3-packaging python3-ply glslang-tools spirv-tools \
-  llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 libclc-19-dev libpolly-19-dev \
+  llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 libclc-19-dev libclc-19 libpolly-19-dev zstd \
   rustc cargo bindgen cbindgen rustfmt \
   libdrm-dev libexpat1-dev libudev-dev libzstd-dev zlib1g-dev libelf-dev libxml2-dev libffi-dev \
   libwayland-dev wayland-protocols libwayland-egl-backend-dev \
