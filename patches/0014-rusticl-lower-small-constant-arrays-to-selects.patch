@@ -18,10 +18,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 2 insertions(+)
 
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index f1a6b085..7386850c 100644
+index ebbbdc0d..6348b030 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
-@@ -835,6 +835,8 @@ fn compile_nir_prepare_for_variants(
+@@ -833,6 +833,8 @@ fn compile_nir_prepare_for_variants(
          ..Default::default()
      };
  

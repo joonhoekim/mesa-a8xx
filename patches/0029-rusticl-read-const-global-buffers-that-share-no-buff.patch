@@ -28,10 +28,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  4 files changed, 69 insertions(+), 12 deletions(-)
 
 diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
-index 4290c8e3..35d13ef6 100644
+index 666a0df2..d8d67587 100644
 --- a/src/compiler/nir/nir_shader_compiler_options.h
 +++ b/src/compiler/nir/nir_shader_compiler_options.h
-@@ -746,8 +746,9 @@ typedef struct nir_shader_compiler_options {
+@@ -755,8 +755,9 @@ typedef struct nir_shader_compiler_options {
     bool has_global_offset;
  
     /**
@@ -44,7 +44,7 @@ index 4290c8e3..35d13ef6 100644
     bool prefer_txf_for_restrict_global;
  
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index cd81dc9b..ffdb3e65 100644
+index b8449a17..929f11ea 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -145,9 +145,10 @@ enum CompiledKernelArgType {
@@ -127,7 +127,7 @@ index cd81dc9b..ffdb3e65 100644
          })
      }
  
-@@ -1156,27 +1185,35 @@ fn compile_nir_variant(
+@@ -1154,27 +1183,35 @@ fn compile_nir_variant(
      if variant != NirKernelVariant::Default && nir_options.prefer_txf_for_restrict_global {
          let zero = clc_kernel_arg_type_qualifier(0);
          let mut ro_mask = 0u64;
@@ -165,7 +165,7 @@ index cd81dc9b..ffdb3e65 100644
                      offset: st.tex[k] as usize,
                      dead: false,
                  });
-@@ -2079,7 +2116,7 @@ impl Kernel {
+@@ -2077,7 +2114,7 @@ impl Kernel {
                              }
                          }
                      }

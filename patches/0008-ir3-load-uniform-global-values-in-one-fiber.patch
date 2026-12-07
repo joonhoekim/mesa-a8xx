@@ -29,10 +29,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 78 insertions(+), 2 deletions(-)
 
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index c3cc879f..043a10ea 100644
+index 163e4460..9b39b271 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -673,6 +673,79 @@ lower_shader_clock(struct nir_builder *b, nir_intrinsic_instr *instr, void *data
+@@ -672,6 +672,79 @@ lower_shader_clock(struct nir_builder *b, nir_intrinsic_instr *instr, void *data
     return true;
  }
  
@@ -112,7 +112,7 @@ index c3cc879f..043a10ea 100644
  static bool
  ir3_nir_lower_shader_clock(nir_shader *shader, struct ir3_compiler *compiler)
  {
-@@ -827,9 +900,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -826,9 +899,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
  
     OPT(s, ir3_nir_lower_image_processing);
  
@@ -123,7 +123,7 @@ index c3cc879f..043a10ea 100644
  
     OPT(s, nir_lower_is_helper_invocation);
     OPT(s, nir_opt_combine_barriers, NULL, NULL);
-@@ -870,6 +942,10 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -869,6 +941,10 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
     if (progress)
        ir3_optimize_loop(compiler, &optimize_options, s);
  

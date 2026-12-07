@@ -9,6 +9,7 @@ the extended instruction set, to vtn_handle_fp_fast_math(), so the
 FPFastMathMode and NoContraction decorations of OpenCL.std results and
 the float controls of their type were never applied.
 
+Fixes: 51d30d0f96f2 ("spirv: consider both source and dest type for fast math")
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---

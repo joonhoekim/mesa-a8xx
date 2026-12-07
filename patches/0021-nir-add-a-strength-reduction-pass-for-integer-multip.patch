@@ -29,7 +29,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  create mode 100644 src/compiler/nir/nir_opt_loop_strength_reduce.c
 
 diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
-index 62dba69b..fa2e1a64 100644
+index fcb0eb06..c1dbdcc6 100644
 --- a/src/compiler/nir/meson.build
 +++ b/src/compiler/nir/meson.build
 @@ -282,6 +282,7 @@ else
@@ -41,10 +41,10 @@ index 62dba69b..fa2e1a64 100644
    'nir_opt_memcpy.c',
    'nir_opt_move.c',
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index 03a4cf8e..1d7b2755 100644
+index e7bcde99..0c954047 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -7199,6 +7199,7 @@ bool nir_opt_loop(nir_shader *shader);
+@@ -7220,6 +7220,7 @@ bool nir_opt_loop(nir_shader *shader);
  
  bool nir_opt_loop_unroll(nir_shader *shader);
  bool nir_opt_loop_unroll_runtime(nir_shader *shader, unsigned factor, unsigned max_cost);

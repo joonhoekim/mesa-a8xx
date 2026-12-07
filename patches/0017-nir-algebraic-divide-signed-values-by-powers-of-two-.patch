@@ -23,7 +23,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 3 insertions(+), 2 deletions(-)
 
 diff --git a/src/compiler/nir/nir_opt_algebraic.py b/src/compiler/nir/nir_opt_algebraic.py
-index 62f0b728..99a80589 100644
+index fb357648..a4e9e845 100644
 --- a/src/compiler/nir/nir_opt_algebraic.py
 +++ b/src/compiler/nir/nir_opt_algebraic.py
 @@ -223,8 +223,9 @@ optimizations = [

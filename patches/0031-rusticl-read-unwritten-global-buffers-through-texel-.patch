@@ -21,10 +21,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  2 files changed, 8 insertions(+), 5 deletions(-)
 
 diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
-index 35d13ef6..b12381d2 100644
+index d8d67587..9d5e6e26 100644
 --- a/src/compiler/nir/nir_shader_compiler_options.h
 +++ b/src/compiler/nir/nir_shader_compiler_options.h
-@@ -746,9 +746,10 @@ typedef struct nir_shader_compiler_options {
+@@ -755,9 +755,10 @@ typedef struct nir_shader_compiler_options {
     bool has_global_offset;
  
     /**
@@ -39,10 +39,10 @@ index 35d13ef6..b12381d2 100644
     bool prefer_txf_for_restrict_global;
  
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index 7166f46e..eb40dc4c 100644
+index 7e13d689..7424062f 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
-@@ -1193,10 +1193,12 @@ fn compile_nir_variant(
+@@ -1191,10 +1191,12 @@ fn compile_nir_variant(
              if i < 64
                  && arg.kind == KernelArgType::MemGlobal
                  && !arg.dead

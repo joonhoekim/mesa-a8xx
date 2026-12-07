@@ -8,7 +8,7 @@ and lets you build them yourself.
 
 - **Read them:** <https://joonhoekim.github.io/mesa-a8xx/> shows each patch with notes next to the code. The
   site is built from this repository (`python3 tools/site.py`).
-- **Base:** Mesa `main` at the commit in [`BASE`](BASE) (27.0.0-devel, 2026-11-28).
+- **Base:** Mesa `main` at the commit in [`BASE`](BASE) (27.0.0-devel, 2026-12-07).
 - **Releases:** the tag `source-of-mesa-2026.11.29` is what the `mesa-2026.11.29` release was built from (Mesa
   tree `cdd2daf2bf33`). Each later release is built from the tag of this repository that has the release's
   name; see
@@ -36,8 +36,9 @@ apt install build-essential git ca-certificates pkg-config meson ninja-build cma
 ./build.sh
 ```
 
-Mesa at this base asks for rustc 1.85 or newer, which is what trixie has; the release was built with 1.96 from
-trixie-backports, and that is the only version tried. If a newer LLVM is installed next to 19, check that
+Mesa at this base asks for rustc 1.85 or newer, which is what trixie has. The releases and the
+[`build`](.github/workflows/build.yml) workflow use the rustc of trixie-backports (1.96 in December 2026);
+trixie's own 1.85 was tried once in that workflow and built. If a newer LLVM is installed next to 19, check that
 `llvm-config` is the one from LLVM 19.
 
 [`build.sh`](build.sh) fetches Mesa at the base commit, applies the patches, builds a static SPIRV-LLVM-Translator
@@ -53,6 +54,10 @@ the same Mesa commit id. That id is what the drivers report (`vulkaninfo`, `clin
 `BUILDINFO` file of a build, and of each release after mesa-2026.11.29, next to the tool versions and the checksums of the two libraries.
 The binaries themselves are not bit-for-bit reproducible: the toolchain is whatever Debian has at the time. So
 `BUILDINFO` says which source a binary claims to be built from; it does not prove it.
+
+[`bench/clbench.c`](bench/clbench.c) times a few small OpenCL kernels written for this repository (an image pass,
+a tiled matrix multiply, a convolution, signed divisions) and prints a checksum of the output; the numbers in
+some patch messages come from it.
 
 To use the patches on another Mesa tree: `git am patches/*.patch` on the base commit, then rebase.
 

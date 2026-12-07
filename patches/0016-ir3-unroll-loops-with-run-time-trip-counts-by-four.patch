@@ -21,10 +21,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 7 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index 043a10ea..337c4e17 100644
+index 9b39b271..10fb9c61 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -900,6 +900,13 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -899,6 +899,13 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
  
     OPT(s, ir3_nir_lower_image_processing);
  

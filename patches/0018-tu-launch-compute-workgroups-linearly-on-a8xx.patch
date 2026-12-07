@@ -3,35 +3,34 @@ From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 16:58:03 +0900
 Subject: [PATCH] tu: launch compute workgroups linearly on a8xx
 
-SP_CS_WGE_CNTL tiles the workgroup launch order (4 x 3..17 workgroups)
-when both workgroup counts are above one. On A840 this is slower for
-the image kernels measured: with linear launch (tile size 0) a Canny
-non-maximum suppression pass (1024x1 workgroups over a 2D image) goes
-from 4.15 to 3.26 ms.
+SP_CS_WGE_CNTL tiles the workgroup launch order (4 workgroups wide,
+ir3_cs_wg_tile_height() high) when both workgroup counts are above one.
+On A840 this was slower for a 2D image kernel when measured through the
+Gallium driver, which writes the same register (next patch). Launch
+linearly (tile size 0) on a8xx here as well.
 
 Keep the tiled launch on a7xx, where it was not measured.
 
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---
- src/freedreno/vulkan/tu_shader.cc | 4 +++-
- 1 file changed, 3 insertions(+), 1 deletion(-)
+ src/freedreno/vulkan/tu_cmd_buffer.cc | 5 ++++-
+ 1 file changed, 4 insertions(+), 1 deletion(-)
 
-diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
-index 4b7cd3ac..00d9f48f 100644
---- a/src/freedreno/vulkan/tu_shader.cc
-+++ b/src/freedreno/vulkan/tu_shader.cc
-@@ -2519,10 +2519,12 @@ tu6_emit_cs_config(struct tu_cs *cs,
-                              : (v->local_size[1] % 4 == 0) ? 5
-                              : (v->local_size[1] % 2 == 0) ? 9
-                                                            : 17;
-+      bool tile_wgs = CHIP < A8XX;
-       crb.add(SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0),
-                              .threadsize = thrsz_cs,
-                              .workgrouprastorderzfirsten = true,
--                             .wgtilewidth = 4, .wgtileheight = tile_height));
-+                             .wgtilewidth = tile_wgs ? 4 : 0,
-+                             .wgtileheight = tile_wgs ? tile_height : 0));
+diff --git a/src/freedreno/vulkan/tu_cmd_buffer.cc b/src/freedreno/vulkan/tu_cmd_buffer.cc
+index 45a98157..72423d46 100644
+--- a/src/freedreno/vulkan/tu_cmd_buffer.cc
++++ b/src/freedreno/vulkan/tu_cmd_buffer.cc
+@@ -10217,8 +10217,11 @@ tu_cs_wge_cntl(const struct tu_device *dev, const struct ir3_shader_variant *v,
+    enum a6xx_threadsize thrsz_cs = dev->physical_device->info->props.supports_double_threadsize ? thrsz : THREAD128;
+    bool z_column_order = ir3_cs_z_column_order(v, v->local_size, num_groups);
+    unsigned tile_height = ir3_cs_wg_tile_height(v->local_size[1], z_column_order);
++   bool tile_wgs = CHIP < A8XX;
+    return SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0), .threadsize = thrsz_cs,
+-                         .workgrouprastorderzfirsten = z_column_order, .wgtilewidth = 4, .wgtileheight = tile_height);
++                         .workgrouprastorderzfirsten = z_column_order,
++                         .wgtilewidth = tile_wgs ? 4 : 0,
++                         .wgtileheight = tile_wgs ? tile_height : 0);
+ }
  
-       crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
- 
+ template <chip CHIP>

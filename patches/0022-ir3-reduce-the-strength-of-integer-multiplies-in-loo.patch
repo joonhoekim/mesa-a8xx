@@ -18,10 +18,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 2 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index e08d324d..f32c4ada 100644
+index 302c1107..43530f8c 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -903,6 +903,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -902,6 +902,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
     if (mesa_shader_stage_is_compute(s->info.stage)) {
        struct ir3_optimize_options loop_options = {};
        ir3_optimize_loop(compiler, &loop_options, s);

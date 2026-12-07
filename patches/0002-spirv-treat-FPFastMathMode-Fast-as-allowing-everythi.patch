@@ -17,10 +17,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 7 insertions(+)
 
 diff --git a/src/compiler/spirv/vtn_alu.c b/src/compiler/spirv/vtn_alu.c
-index 38c01c33..90a5d556 100644
+index d19e2380..d6d8d0f9 100644
 --- a/src/compiler/spirv/vtn_alu.c
 +++ b/src/compiler/spirv/vtn_alu.c
-@@ -419,6 +419,13 @@ handle_fp_fast_math(struct vtn_builder *b, UNUSED struct vtn_value *val,
+@@ -418,6 +418,13 @@ handle_fp_fast_math(struct vtn_builder *b, UNUSED struct vtn_value *val,
  
     /* Decoration overrides defaults. */
     b->nb.fp_math_ctrl = 0;

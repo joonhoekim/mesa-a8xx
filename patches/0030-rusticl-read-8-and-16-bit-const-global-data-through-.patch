@@ -25,7 +25,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  3 files changed, 55 insertions(+), 18 deletions(-)
 
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index ffdb3e65..7166f46e 100644
+index 929f11ea..7e13d689 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -145,10 +145,10 @@ enum CompiledKernelArgType {
@@ -85,7 +85,7 @@ index ffdb3e65..7166f46e 100644
              start % (caps.texture_buffer_offset_alignment as usize).max(1) == 0
                  && texels <= caps.max_texel_buffer_elements as usize
                  && (!unique || Self::buffer_unshared(idx, buffer, arg_values, buffer_arcs))
-@@ -1211,6 +1213,7 @@ fn compile_nir_variant(
+@@ -1209,6 +1211,7 @@ fn compile_nir_variant(
                  compiled_args.push(CompiledKernelArg {
                      kind: CompiledKernelArgType::RoTexture(
                          st.arg[k] as usize,
@@ -93,7 +93,7 @@ index ffdb3e65..7166f46e 100644
                          st.comps[k] as u8,
                          st.unique[k],
                      ),
-@@ -2116,16 +2119,22 @@ impl Kernel {
+@@ -2114,16 +2117,22 @@ impl Kernel {
                              }
                          }
                      }

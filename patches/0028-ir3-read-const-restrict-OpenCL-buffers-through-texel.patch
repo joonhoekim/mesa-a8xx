@@ -17,10 +17,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
-index def7cf6f..c9026d9e 100644
+index 0825f01e..3e141c57 100644
 --- a/src/freedreno/ir3/ir3_compiler.c
 +++ b/src/freedreno/ir3/ir3_compiler.c
-@@ -195,6 +195,7 @@ static const nir_shader_compiler_options ir3_base_options = {
+@@ -204,6 +204,7 @@ static const nir_shader_compiler_options ir3_base_options = {
  
     .lower_convert_alu_types = ir3_nir_lower_convert_alu_types,
     .has_global_offset = true,

@@ -24,10 +24,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_ra.c b/src/freedreno/ir3/ir3_ra.c
-index 02706b07..555d3051 100644
+index 9b37ff80..b1ea6ff5 100644
 --- a/src/freedreno/ir3/ir3_ra.c
 +++ b/src/freedreno/ir3/ir3_ra.c
-@@ -2553,6 +2553,10 @@ calc_target_full_pressure(struct ir3_shader_variant *v, unsigned pressure,
+@@ -2554,6 +2554,10 @@ calc_target_full_pressure(struct ir3_shader_variant *v, unsigned pressure,
     unsigned target = reg_count;
     unsigned reg_independent_max_waves =
        ir3_get_reg_independent_max_waves(v, double_threadsize);

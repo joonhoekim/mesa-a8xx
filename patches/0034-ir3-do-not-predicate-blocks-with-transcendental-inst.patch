@@ -19,10 +19,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 27 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
-index 9c3cffc2..ef03d03c 100644
+index 86d9a915..ef2740de 100644
 --- a/src/freedreno/ir3/ir3_compiler_nir.c
 +++ b/src/freedreno/ir3/ir3_compiler_nir.c
-@@ -4642,6 +4642,26 @@ instr_can_be_predicated(nir_instr *instr)
+@@ -4663,6 +4663,26 @@ instr_can_be_predicated(nir_instr *instr)
     UNREACHABLE("Checked all cases");
  }
  
@@ -49,7 +49,7 @@ index 9c3cffc2..ef03d03c 100644
  static bool
  block_can_be_predicated(nir_block *block)
  {
-@@ -4652,6 +4672,13 @@ block_can_be_predicated(nir_block *block)
+@@ -4673,6 +4693,13 @@ block_can_be_predicated(nir_block *block)
           return false;
        }
  

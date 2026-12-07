@@ -31,10 +31,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 4 insertions(+), 2 deletions(-)
 
 diff --git a/src/freedreno/common/freedreno_devices.py b/src/freedreno/common/freedreno_devices.py
-index 227c4e53..23686849 100644
+index be8ac946..c2ea26ab 100644
 --- a/src/freedreno/common/freedreno_devices.py
 +++ b/src/freedreno/common/freedreno_devices.py
-@@ -1609,7 +1609,8 @@ add_gpus([
+@@ -1622,7 +1622,8 @@ add_gpus([
      ], A6xxGPUInfo(
          CHIP.A8XX,
          [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2, a8xx_vpc_cache_lg,
@@ -44,7 +44,7 @@ index 227c4e53..23686849 100644
          gmem_size = 18 * 1024 * 1024,
          num_ccu = 6,
          num_slices = 3,
-@@ -1630,7 +1631,8 @@ add_gpus([
+@@ -1643,7 +1644,8 @@ add_gpus([
      ], A6xxGPUInfo(
          CHIP.A8XX,
          [a7xx_base, a7xx_gen3, a8xx_base, a8xx_gen2, a8xx_vpc_cache_lg,

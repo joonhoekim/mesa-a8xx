@@ -22,10 +22,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 1 insertion(+)
 
 diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
-index c9026d9e..ff67bd15 100644
+index 3e141c57..a1d3012c 100644
 --- a/src/freedreno/ir3/ir3_compiler.c
 +++ b/src/freedreno/ir3/ir3_compiler.c
-@@ -167,6 +167,7 @@ static const nir_shader_compiler_options ir3_base_options = {
+@@ -176,6 +176,7 @@ static const nir_shader_compiler_options ir3_base_options = {
     .force_indirect_unrolling_sampler = true,
     .lower_uniforms_to_ubo = true,
     .max_unroll_iterations = 32,

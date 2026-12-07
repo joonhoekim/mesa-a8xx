@@ -27,7 +27,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  create mode 100644 src/compiler/nir/nir_opt_if_store_forward.c
 
 diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
-index fa2e1a64..cb4a79f1 100644
+index c1dbdcc6..3d128f4f 100644
 --- a/src/compiler/nir/meson.build
 +++ b/src/compiler/nir/meson.build
 @@ -276,6 +276,7 @@ else
@@ -39,10 +39,10 @@ index fa2e1a64..cb4a79f1 100644
    'nir_opt_large_constants.c',
    'nir_opt_licm.c',
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index 1d7b2755..53f18a3b 100644
+index 0c954047..5844ba62 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -7183,6 +7183,7 @@ typedef enum {
+@@ -7204,6 +7204,7 @@ typedef enum {
  } nir_opt_if_options;
  
  bool nir_opt_if(nir_shader *shader, nir_opt_if_options options);

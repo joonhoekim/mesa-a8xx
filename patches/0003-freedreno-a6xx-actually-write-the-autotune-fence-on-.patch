@@ -20,6 +20,7 @@ Emit the fence the way turnip's autotune does on a7xx+: CP_EVENT_WRITE7
 CACHE_FLUSH_TS with write_src = USER_32B, write_dst = RAM and
 write_enabled set, followed by the address and value.
 
+Fixes: 1f41d5905950 ("freedreno/a6xx: Refactor CP_EVENT_WRITE emit")
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---

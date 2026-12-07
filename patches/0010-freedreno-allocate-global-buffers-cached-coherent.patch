@@ -16,10 +16,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 3 insertions(+)
 
 diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
-index 104072a3..334fb91d 100644
+index baf584c5..d3c66a07 100644
 --- a/src/gallium/drivers/freedreno/freedreno_resource.c
 +++ b/src/gallium/drivers/freedreno/freedreno_resource.c
-@@ -194,6 +194,9 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
+@@ -195,6 +195,9 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
        COND((prsc->usage == PIPE_USAGE_STAGING) &&
             (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
             FD_BO_CACHED_COHERENT) |

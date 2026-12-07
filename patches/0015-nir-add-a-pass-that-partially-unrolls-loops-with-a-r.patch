@@ -40,10 +40,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  2 files changed, 500 insertions(+)
 
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
-index bde8c6f6..03a4cf8e 100644
+index d010b0a8..e7bcde99 100644
 --- a/src/compiler/nir/nir.h
 +++ b/src/compiler/nir/nir.h
-@@ -7198,6 +7198,7 @@ bool nir_opt_licm(nir_shader *shader,
+@@ -7219,6 +7219,7 @@ bool nir_opt_licm(nir_shader *shader,
  bool nir_opt_loop(nir_shader *shader);
  
  bool nir_opt_loop_unroll(nir_shader *shader);
