@@ -2,7 +2,9 @@
 
 Patches are named by their id in [`patches/topics`](patches/topics).
 
-## Unreleased
+## mesa-2026.12.07
+
+Mesa commit `cbf238e378d2`, tree `1f80569e9588`. Tests: [testing/2026-12-07.md](testing/2026-12-07.md).
 
 - Patches put in topic order. `uniform-global-loads` and `runtime-unroll-ir3` each take in a later fix that was a
   separate patch; the syncobj deadline patch is split into `sync-deadline-util`, `sync-deadline-vulkan` and
