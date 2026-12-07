@@ -1,0 +1,51 @@
+name: build
+# Builds the drivers the way build.sh does on the tablet, on a GitHub arm64 runner in a
+# Debian 13 container, and attests the result.
+on:
+  workflow_dispatch:
+  push:
+    tags: ['mesa-*']
+permissions:
+  contents: read
+  id-token: write
+  attestations: write
+jobs:
+  build:
+    runs-on: ubuntu-24.04-arm
+    container: debian:trixie
+    timeout-minutes: 120
+    steps:
+      - name: packages
+        run: |
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+            build-essential git ca-certificates pkg-config meson ninja-build cmake bison flex \
+            python3-mako python3-yaml python3-packaging python3-ply glslang-tools spirv-tools \
+            llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 libclc-19-dev libpolly-19-dev \
+            rustc cargo bindgen cbindgen rustfmt \
+            libdrm-dev libexpat1-dev libudev-dev libzstd-dev zlib1g-dev libelf-dev libxml2-dev libffi-dev \
+            libwayland-dev wayland-protocols libwayland-egl-backend-dev \
+            libx11-dev libx11-xcb-dev libxcb1-dev libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev \
+            libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+            libxshmfence-dev libxrandr-dev libxext-dev libxfixes-dev
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - run: git config --global --add safe.directory "$GITHUB_WORKSPACE"
+      - run: ./build.sh
+      - name: collect
+        run: |
+          mkdir out
+          cp work/stage/BUILDINFO out/
+          cp work/stage/usr/lib/libvulkan_freedreno.so out/
+          cp work/stage/usr/lib/libRusticlOpenCL.so.*.*.* out/
+          cat out/BUILDINFO
+      - uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: |
+            out/libvulkan_freedreno.so
+            out/libRusticlOpenCL.so.*
+      - uses: actions/upload-artifact@v4
+        with:
+          name: mesa-a8xx-${{ github.ref_name }}
+          path: out
