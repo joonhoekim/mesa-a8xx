@@ -1,0 +1,38 @@
+From 179d950d10c6781eecdc72f8128c545d7f07bb12 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 11:23:28 +0900
+Subject: [PATCH] ir3: unroll loops whose loads can be pipelined more
+ aggressively
+
+Set max_unroll_iterations_aggressive, as radv does, so that loops with a
+known trip count, a straight-line body and indirect loads are unrolled
+completely up to 128 iterations instead of 32. The shared-memory inner loop
+of a tiled GEMM with a 32-wide tile (j < get_local_size(0), constant in the
+local-size variant) has 31-32 iterations of ~29 instructions and missed
+the normal budget by about 10 percent, so every iteration waited on its own
+shared memory loads and computed its addresses at run time.
+
+Adreno 840, a 2304x1024x1024 tiled GEMM with a 32x4 local size:
+101 to 285 GFLOPS, same output.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_compiler.c | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/freedreno/ir3/ir3_compiler.c b/src/freedreno/ir3/ir3_compiler.c
+index c9026d9e..ff67bd15 100644
+--- a/src/freedreno/ir3/ir3_compiler.c
++++ b/src/freedreno/ir3/ir3_compiler.c
+@@ -167,6 +167,7 @@ static const nir_shader_compiler_options ir3_base_options = {
+    .force_indirect_unrolling_sampler = true,
+    .lower_uniforms_to_ubo = true,
+    .max_unroll_iterations = 32,
++   .max_unroll_iterations_aggressive = 128,
+    .max_samples = 4,
+ 
+    /* Not actually supported but we want fmulz to be produced and then be
+-- 
+2.55.0.windows.5
+

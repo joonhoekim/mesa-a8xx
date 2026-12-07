@@ -1,0 +1,41 @@
+From e39bfa5d037f9276f41fc8cd9125e8e5dfc932ba Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 23:10:40 +0900
+Subject: [PATCH] ir3: load SSBO values at uniform addresses with ldib, not
+ isam
+
+Reorderable SSBO loads are emitted as isam, through the texture
+pipeline. For a load whose address is the same in every invocation,
+like the weight of a convolution tap, that costs a texture fetch per
+wave next to the per-invocation texel fetches, and on Adreno 840 these
+kernels are bound by the texture pipeline. Use ldib for non-divergent
+32-bit loads. Their immediate offset was sized for isam.v (8 bits), so
+only take this path when it fits ldib's 7 bits.
+
+Adreno 840, two Gaussian blur passes at a fixed work-group size:
+2.572 to 1.981 ms and 2.152 to 1.923 ms.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_compiler_nir.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index 5993957b..9c3cffc2 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -1967,7 +1967,9 @@ emit_intrinsic_load_ssbo(struct ir3_context *ctx,
+    if (!(nir_intrinsic_access(intr) & ACCESS_CAN_REORDER) ||
+        (intr->def.num_components > 1 && !ctx->compiler->info->props.has_isam_v) ||
+        (ctx->compiler->options.storage_8bit && intr->def.bit_size == 8) ||
+-       !ctx->compiler->has_isam_ssbo) {
++       !ctx->compiler->has_isam_ssbo ||
++       (!intr->def.divergent && intr->def.bit_size == 32 &&
++        nir_intrinsic_base(intr) < 128)) {
+       ctx->funcs->emit_intrinsic_load_ssbo(ctx, intr, dst);
+       return;
+    }
+-- 
+2.55.0.windows.5
+

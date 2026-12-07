@@ -1,0 +1,33 @@
+From 5e5920ffce6b4c97e1e90a5cb67c0c6ad9f73176 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 00:04:16 +0900
+Subject: [PATCH] ir3: forward stores at if merges to loads
+
+Run nir_opt_if_store_forward after the runtime unroll.
+
+Adreno 840, a kernel that copies with border offsets (stores in both
+branches of an if, then reads the value back and stores it again):
+0.797 to 0.467 ms.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_nir.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 54972d0e..978875bf 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -907,6 +907,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+    if (mesa_shader_stage_is_compute(s->info.stage) &&
+        OPT(s, nir_opt_loop_unroll_runtime, 4, 80))
+       ir3_optimize_loop(compiler, &unroll_options, s);
++   if (OPT(s, nir_opt_if_store_forward))
++      ir3_optimize_loop(compiler, &unroll_options, s);
+ 
+    if (compiler->gen >= 6)
+       OPT(s, ir3_nir_lower_shader_clock, compiler);
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,40 @@
+From 3319d2d9e3ab5ce6a49ef1d030f318929ef290b5 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 16:58:03 +0900
+Subject: [PATCH] tu: launch compute workgroups linearly on a8xx
+
+SP_CS_WGE_CNTL tiles the workgroup launch order (4 x 3..17 workgroups)
+when both workgroup counts are above one. On A840 this is slower for
+the image kernels measured: with linear launch (tile size 0) a Canny
+non-maximum suppression pass (1024x1 workgroups over a 2D image) goes
+from 4.15 to 3.26 ms.
+
+Keep the tiled launch on a7xx, where it was not measured.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/vulkan/tu_shader.cc | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/vulkan/tu_shader.cc b/src/freedreno/vulkan/tu_shader.cc
+index 4b7cd3ac..00d9f48f 100644
+--- a/src/freedreno/vulkan/tu_shader.cc
++++ b/src/freedreno/vulkan/tu_shader.cc
+@@ -2519,10 +2519,12 @@ tu6_emit_cs_config(struct tu_cs *cs,
+                              : (v->local_size[1] % 4 == 0) ? 5
+                              : (v->local_size[1] % 2 == 0) ? 9
+                                                            : 17;
++      bool tile_wgs = CHIP < A8XX;
+       crb.add(SP_CS_WGE_CNTL(CHIP, .linearlocalidregid = regid(63, 0),
+                              .threadsize = thrsz_cs,
+                              .workgrouprastorderzfirsten = true,
+-                             .wgtilewidth = 4, .wgtileheight = tile_height));
++                             .wgtilewidth = tile_wgs ? 4 : 0,
++                             .wgtileheight = tile_wgs ? tile_height : 0));
+ 
+       crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
+ 
+-- 
+2.55.0.windows.5
+

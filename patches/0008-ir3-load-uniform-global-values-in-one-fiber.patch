@@ -1,0 +1,139 @@
+From ef9eb0689330bde76a81c72290996d580d3727bf Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 04:43:24 +0900
+Subject: [PATCH] ir3: load uniform global values in one fiber
+
+A global load whose address is the same in every fiber of a wave costs
+as much as a divergent one. Typical case: filter coefficients indexed by
+a loop counter in an OpenCL convolution. Load such values inside an
+elect block and broadcast them with read_first_invocation, the same way
+shader_clock is lowered. The load is marked volatile so that peephole
+select does not hoist it back out of the elect block, and so that it is
+not considered uniform again.
+
+The lowering runs after nir_opt_load_store_vectorize, so that
+neighbouring loads, like the weights w[i] .. w[i+3] of an unrolled
+convolution loop, become one vector load in one elect block.
+
+Only OpenCL kernels are lowered. In a fragment shader the elected fiber
+can be a helper invocation, and in Vulkan shaders the load could no
+longer move to the preamble.
+
+On an Adreno 840, a 15-tap separable convolution over a 2560x2823 image
+goes from 6.19 ms to 2.60 ms with identical output.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_nir.c | 80 ++++++++++++++++++++++++++++++++++++-
+ 1 file changed, 78 insertions(+), 2 deletions(-)
+
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index c3cc879f..043a10ea 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -673,6 +673,79 @@ lower_shader_clock(struct nir_builder *b, nir_intrinsic_instr *instr, void *data
+    return true;
+ }
+ 
++static bool
++is_uniform_global_load(nir_intrinsic_instr *intr)
++{
++   if (intr->intrinsic != nir_intrinsic_load_global &&
++       intr->intrinsic != nir_intrinsic_load_global_constant &&
++       intr->intrinsic != nir_intrinsic_load_global_offset)
++      return false;
++
++   if (intr->def.divergent || intr->def.bit_size > 32)
++      return false;
++
++   if (nir_intrinsic_access(intr) & (ACCESS_VOLATILE | ACCESS_ATOMIC))
++      return false;
++
++   return true;
++}
++
++/* The load is volatile so that it is neither hoisted out of the elect block
++ * nor seen as uniform again.
++ */
++static bool
++ir3_nir_lower_uniform_global_loads(nir_shader *shader)
++{
++   if (shader->info.stage != MESA_SHADER_KERNEL)
++      return false;
++
++   nir_divergence_analysis(shader);
++
++   bool progress = false;
++   nir_foreach_function_impl (impl, shader) {
++      struct util_dynarray loads;
++      util_dynarray_init(&loads, NULL);
++
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type == nir_instr_type_intrinsic &&
++                is_uniform_global_load(nir_instr_as_intrinsic(instr)))
++               util_dynarray_append(&loads, nir_instr_as_intrinsic(instr));
++         }
++      }
++
++      nir_builder b = nir_builder_create(impl);
++      bool impl_progress = false;
++      util_dynarray_foreach (&loads, nir_intrinsic_instr *, p) {
++         nir_intrinsic_instr *intr = *p;
++         unsigned num_components = intr->def.num_components;
++         unsigned bit_size = intr->def.bit_size;
++
++         b.cursor = nir_before_instr(&intr->instr);
++         nir_push_if(&b, nir_elect(&b, 1));
++         nir_intrinsic_instr *load =
++            nir_instr_as_intrinsic(nir_instr_clone(b.shader, &intr->instr));
++         nir_intrinsic_set_access(load, nir_intrinsic_access(load) | ACCESS_VOLATILE);
++         nir_builder_instr_insert(&b, &load->instr);
++         nir_push_else(&b, NULL);
++         nir_def *undef = nir_undef(&b, num_components, bit_size);
++         nir_pop_if(&b, NULL);
++
++         nir_def *phi = nir_if_phi(&b, &load->def, undef);
++         nir_def *comps[NIR_MAX_VEC_COMPONENTS];
++         for (unsigned c = 0; c < num_components; c++)
++            comps[c] = nir_read_first_invocation(&b, nir_channel(&b, phi, c));
++         nir_def_replace(&intr->def, nir_vec(&b, comps, num_components));
++         impl_progress = true;
++      }
++
++      util_dynarray_fini(&loads);
++      progress |= nir_progress(impl_progress, impl, nir_metadata_none);
++   }
++
++   return progress;
++}
++
+ static bool
+ ir3_nir_lower_shader_clock(nir_shader *shader, struct ir3_compiler *compiler)
+ {
+@@ -827,9 +900,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+ 
+    OPT(s, ir3_nir_lower_image_processing);
+ 
+-   if (compiler->gen >= 6) {
++   if (compiler->gen >= 6)
+       OPT(s, ir3_nir_lower_shader_clock, compiler);
+-   }
+ 
+    OPT(s, nir_lower_is_helper_invocation);
+    OPT(s, nir_opt_combine_barriers, NULL, NULL);
+@@ -870,6 +942,10 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+    if (progress)
+       ir3_optimize_loop(compiler, &optimize_options, s);
+ 
++   /* After vectorization, so that neighbouring uniform loads share one elect block. */
++   if (compiler->gen >= 6 && OPT(s, ir3_nir_lower_uniform_global_loads))
++      ir3_optimize_loop(compiler, &optimize_options, s);
++
+    OPT(s, nir_remove_dead_variables, nir_var_function_temp, NULL);
+ 
+    if (ir3_shader_debug & IR3_DBG_DISASM) {
+-- 
+2.55.0.windows.5
+

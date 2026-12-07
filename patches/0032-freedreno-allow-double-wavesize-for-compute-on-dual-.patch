@@ -1,0 +1,89 @@
+From 39d436853a9adc7d653c632bef083367645d0323 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 02:46:33 +0900
+Subject: [PATCH] freedreno: allow double wavesize for compute on dual-wave
+ devices
+
+On a8xx, which has dual-wave dispatch instead of supports_double_threadsize,
+compute shaders were always compiled single, so OpenCL kernels never got
+the doubled wavesize ir3 would pick for them. Allow it there, except for
+shaders that use subgroup operations, subgroup system values or subgroup
+barriers: with a doubled wavesize their sizes and reductions span the
+wave pair.
+
+Adreno 840, an n-body kernel: 0.320 to 0.237 ms. A tetrahedral colour
+look-up on random input, which misses the texture cache, gets slower:
+1.05 to 1.36 ms.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ .../drivers/freedreno/ir3/ir3_gallium.c       | 45 ++++++++++++++++++-
+ 1 file changed, 43 insertions(+), 2 deletions(-)
+
+diff --git a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
+index 106ae89b..dafae45a 100644
+--- a/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
++++ b/src/gallium/drivers/freedreno/ir3/ir3_gallium.c
+@@ -257,6 +257,41 @@ lower_scratch_to_scalar(nir_shader *nir)
+    return nir_lower_mem_access_bit_sizes(nir, &lower_scratch_mem_access_options);
+ }
+ 
++static bool
++uses_subgroups(nir_shader *nir)
++{
++   nir_foreach_function_impl (impl, nir) {
++      nir_foreach_block (block, impl) {
++         nir_foreach_instr (instr, block) {
++            if (instr->type != nir_instr_type_intrinsic)
++               continue;
++            nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++            if (nir_intrinsic_infos[intr->intrinsic].flags & NIR_INTRINSIC_SUBGROUP)
++               return true;
++            switch (intr->intrinsic) {
++            case nir_intrinsic_load_subgroup_size:
++            case nir_intrinsic_load_subgroup_invocation:
++            case nir_intrinsic_load_subgroup_id:
++            case nir_intrinsic_load_num_subgroups:
++            case nir_intrinsic_load_subgroup_eq_mask:
++            case nir_intrinsic_load_subgroup_ge_mask:
++            case nir_intrinsic_load_subgroup_gt_mask:
++            case nir_intrinsic_load_subgroup_le_mask:
++            case nir_intrinsic_load_subgroup_lt_mask:
++               return true;
++            case nir_intrinsic_barrier:
++               if (nir_intrinsic_execution_scope(intr) == SCOPE_SUBGROUP)
++                  return true;
++               break;
++            default:
++               break;
++            }
++         }
++      }
++   }
++   return false;
++}
++
+ static void *
+ ir3_shader_state_create_from_nir(struct fd_context *ctx, nir_shader *nir,
+                                  uint32_t req_local_mem)
+@@ -274,8 +309,14 @@ ir3_shader_state_create_from_nir(struct fd_context *ctx, nir_shader *nir,
+ 
+    if (ctx->screen->gen >= 6) {
+       if (!ctx->screen->info->props.supports_double_threadsize) {
+-         api_wavesize = IR3_SINGLE_ONLY;
+-         real_wavesize = IR3_SINGLE_ONLY;
++         /* With dual-wave dispatch, subgroup operations of a doubled wave give
++          * wrong results; keep shaders that use them single.
++          */
++         if (!is_compute || !ctx->screen->info->props.has_dual_wave_dispatch ||
++             uses_subgroups(nir)) {
++            api_wavesize = IR3_SINGLE_ONLY;
++            real_wavesize = IR3_SINGLE_ONLY;
++         }
+       } else if (nir->info.stage != MESA_SHADER_KERNEL) {
+          /* GL has no ALLOW_VARYING_SUBGROUP_SIZE_BIT. Match Turnip's fixed-
+           * subgroup-size path: set api_wavesize to IR3_DOUBLE_ONLY so
+-- 
+2.55.0.windows.5
+

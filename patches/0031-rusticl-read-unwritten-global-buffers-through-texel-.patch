@@ -1,0 +1,62 @@
+From de46df2274c2ef2b3cd4399cd4dccdd9c36b839f Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 14:45:31 +0900
+Subject: [PATCH] rusticl: read unwritten global buffers through texel buffers
+ without const
+
+The texel-buffer path only considered arguments declared const. Many
+kernels do not write a global buffer argument without saying so: what makes
+the texture path safe is that nothing writes the buffer during the launch,
+which the pass already proves for non-restrict arguments (every global
+write goes through another argument, none through this one) and the launch
+checks (no other argument shares the buffer). Take every non-volatile
+global buffer argument; only const restrict ones skip the launch check, as
+a restrict argument that is not const may still be the target of atomics.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/nir_shader_compiler_options.h | 7 ++++---
+ src/gallium/frontends/rusticl/core/kernel.rs   | 6 ++++--
+ 2 files changed, 8 insertions(+), 5 deletions(-)
+
+diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
+index 35d13ef6..b12381d2 100644
+--- a/src/compiler/nir/nir_shader_compiler_options.h
++++ b/src/compiler/nir/nir_shader_compiler_options.h
+@@ -746,9 +746,10 @@ typedef struct nir_shader_compiler_options {
+    bool has_global_offset;
+ 
+    /**
+-    * Read const OpenCL global buffer arguments through texel buffers rather
+-    * than global loads: restrict ones, and others when every write goes
+-    * through another argument and no other argument shares their buffer.
++    * Read OpenCL global buffer arguments that a kernel does not write through
++    * texel buffers rather than global loads: const restrict ones, and others
++    * when every write goes through another argument and no other argument
++    * shares their buffer.
+     */
+    bool prefer_txf_for_restrict_global;
+ 
+diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
+index 6ef3ef0f..14610a6a 100644
+--- a/src/gallium/frontends/rusticl/core/kernel.rs
++++ b/src/gallium/frontends/rusticl/core/kernel.rs
+@@ -1193,10 +1193,12 @@ fn compile_nir_variant(
+             if i < 64
+                 && arg.kind == KernelArgType::MemGlobal
+                 && !arg.dead
+-                && tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_CONST != zero
++                && tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_VOLATILE == zero
+             {
+                 ro_mask |= 1 << i;
+-                if tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_RESTRICT != zero {
++                if tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_CONST != zero
++                    && tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_RESTRICT != zero
++                {
+                     restrict_mask |= 1 << i;
+                 }
+             }
+-- 
+2.55.0.windows.5
+

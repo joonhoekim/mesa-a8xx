@@ -1,0 +1,438 @@
+From d4b9b7c72ab6a677124601c09c3bafd98409f00b Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 19:11:27 +0900
+Subject: [PATCH] nir: add a strength reduction pass for integer multiplies in
+ loops
+
+Address arithmetic in loops is often imul(f(i), c), where f is a sum of
+loop-invariant values and multiples of an induction variable and c is
+loop-invariant: index = (y + ky) * width + x + kx with ky and kx the
+loop counters and width a push constant. Many GPUs have no single-cycle
+32-bit integer multiply (Adreno takes three instructions), and nothing in
+NIR replaces such multiplies by additions.
+
+nir_opt_loop_strength_reduce finds basic induction variables
+i = phi(init, i + s) with s loop-invariant and, for each imul in the loop
+body whose value is affine in them, adds an induction variable
+p = phi(f(init) * c, p + d), where d is the change of f(i) * c per
+iteration (built symbolically, so constant steps fold), and replaces the
+multiply by p. All of this is exact in modular arithmetic, so wrapping
+does not matter. Loops need a single back edge and no continue construct.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/meson.build                  |   1 +
+ src/compiler/nir/nir.h                        |   1 +
+ .../nir/nir_opt_loop_strength_reduce.c        | 375 ++++++++++++++++++
+ 3 files changed, 377 insertions(+)
+ create mode 100644 src/compiler/nir/nir_opt_loop_strength_reduce.c
+
+diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
+index 62dba69b..fa2e1a64 100644
+--- a/src/compiler/nir/meson.build
++++ b/src/compiler/nir/meson.build
+@@ -282,6 +282,7 @@ else
+   'nir_opt_load_skip_helpers.c',
+   'nir_opt_load_store_vectorize.c',
+   'nir_opt_loop.c',
++  'nir_opt_loop_strength_reduce.c',
+   'nir_opt_loop_unroll.c',
+   'nir_opt_memcpy.c',
+   'nir_opt_move.c',
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index 03a4cf8e..1d7b2755 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -7199,6 +7199,7 @@ bool nir_opt_loop(nir_shader *shader);
+ 
+ bool nir_opt_loop_unroll(nir_shader *shader);
+ bool nir_opt_loop_unroll_runtime(nir_shader *shader, unsigned factor, unsigned max_cost);
++bool nir_opt_loop_strength_reduce(nir_shader *shader);
+ 
+ typedef enum {
+    nir_move_const_undef =              BITFIELD_BIT(0),
+diff --git a/src/compiler/nir/nir_opt_loop_strength_reduce.c b/src/compiler/nir/nir_opt_loop_strength_reduce.c
+new file mode 100644
+index 00000000..e5196b93
+--- /dev/null
++++ b/src/compiler/nir/nir_opt_loop_strength_reduce.c
+@@ -0,0 +1,375 @@
++/*
++ * Copyright © 2026 Joonhoe Kim
++ * SPDX-License-Identifier: MIT
++ */
++
++#include "nir.h"
++#include "nir_builder.h"
++#include "util/hash_table.h"
++
++/*
++ * Strength reduction of integer multiplies in loops: imul(f(i), c), where f
++ * is a sum of loop-invariant terms and multiples of basic induction variables
++ * (i = phi(init, i + s), s invariant) and c is invariant, becomes a new
++ * induction variable p = phi(f(init) * c, p + d) with d the change of
++ * f(i) * c per iteration. This is exact in modular arithmetic, so wrapping
++ * does not matter.
++ */
++struct lsr_iv {
++   nir_def *phi;
++   nir_def *init;
++   nir_def *step;
++};
++
++struct lsr_state {
++   nir_shader *shader;
++   nir_loop *loop;
++   nir_block *preheader;
++   nir_block *latch;
++   struct lsr_iv ivs[16];
++   unsigned num_ivs;
++};
++
++static bool
++in_loop(nir_block *block, nir_loop *loop)
++{
++   for (nir_cf_node *n = block->cf_node.parent; n; n = n->parent) {
++      if (n == &loop->cf_node)
++         return true;
++   }
++   return false;
++}
++
++static bool
++is_invariant(nir_def *def, nir_loop *loop, unsigned depth)
++{
++   if (!in_loop(nir_def_block(def), loop))
++      return true;
++   if (depth == 0)
++      return false;
++
++   nir_instr *instr = nir_def_instr(def);
++   switch (instr->type) {
++   case nir_instr_type_load_const:
++      return true;
++   case nir_instr_type_alu: {
++      nir_alu_instr *alu = nir_instr_as_alu(instr);
++      for (unsigned i = 0; i < nir_op_infos[alu->op].num_inputs; i++) {
++         if (!is_invariant(alu->src[i].src.ssa, loop, depth - 1))
++            return false;
++      }
++      return true;
++   }
++   case nir_instr_type_intrinsic: {
++      nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++      if (!nir_instr_can_speculate(instr) ||
++          !(nir_intrinsic_infos[intr->intrinsic].flags & NIR_INTRINSIC_CAN_ELIMINATE))
++         return false;
++      for (unsigned i = 0; i < nir_intrinsic_infos[intr->intrinsic].num_srcs; i++) {
++         if (!is_invariant(intr->src[i].ssa, loop, depth - 1))
++            return false;
++      }
++      return true;
++   }
++   default:
++      return false;
++   }
++}
++
++static struct lsr_iv *
++find_iv(struct lsr_state *st, nir_def *def)
++{
++   for (unsigned i = 0; i < st->num_ivs; i++) {
++      if (st->ivs[i].phi == def)
++         return &st->ivs[i];
++   }
++   return NULL;
++}
++
++/* Affine in the induction variables: returns false if not; *uses_iv tells
++ * whether an induction variable is involved at all.
++ */
++static bool
++is_affine(struct lsr_state *st, nir_def *def, unsigned depth, bool *uses_iv)
++{
++   if (is_invariant(def, st->loop, 8))
++      return true;
++   if (find_iv(st, def)) {
++      *uses_iv = true;
++      return true;
++   }
++   if (depth == 0 || def->num_components != 1 || !nir_def_is_alu(def))
++      return false;
++
++   nir_alu_instr *alu = nir_def_as_alu(def);
++   for (unsigned i = 0; i < nir_op_infos[alu->op].num_inputs; i++) {
++      if (alu->src[i].swizzle[0] != 0 &&
++          !is_invariant(alu->src[i].src.ssa, st->loop, 8))
++         return false;
++   }
++
++   switch (alu->op) {
++   case nir_op_iadd:
++   case nir_op_isub:
++      return is_affine(st, alu->src[0].src.ssa, depth - 1, uses_iv) &&
++             is_affine(st, alu->src[1].src.ssa, depth - 1, uses_iv);
++   case nir_op_ineg:
++      return is_affine(st, alu->src[0].src.ssa, depth - 1, uses_iv);
++   case nir_op_ishl:
++      return is_invariant(alu->src[1].src.ssa, st->loop, 8) &&
++             is_affine(st, alu->src[0].src.ssa, depth - 1, uses_iv);
++   case nir_op_imul: {
++      bool inv0 = is_invariant(alu->src[0].src.ssa, st->loop, 8);
++      bool inv1 = is_invariant(alu->src[1].src.ssa, st->loop, 8);
++      if (!inv0 && !inv1)
++         return false;
++      return is_affine(st, alu->src[inv0 ? 1 : 0].src.ssa, depth - 1, uses_iv);
++   }
++   default:
++      return false;
++   }
++}
++
++struct clone_ctx {
++   nir_builder *b;
++   struct lsr_state *st;
++   struct hash_table *map;
++};
++
++static nir_def *clone_expr(struct clone_ctx *c, nir_def *def);
++
++static bool
++clone_src(nir_src *src, void *data)
++{
++   *src = nir_src_for_ssa(clone_expr(data, src->ssa));
++   return true;
++}
++
++/* Copy the computation of def to the cursor (before the loop), with each
++ * induction variable replaced by its initial value.
++ */
++static nir_def *
++clone_expr(struct clone_ctx *c, nir_def *def)
++{
++   if (!in_loop(nir_def_block(def), c->st->loop))
++      return def;
++
++   struct hash_entry *e = _mesa_hash_table_search(c->map, def);
++   if (e)
++      return e->data;
++
++   nir_def *res;
++   struct lsr_iv *iv = find_iv(c->st, def);
++   if (iv) {
++      res = iv->init;
++   } else {
++      nir_instr *instr = nir_instr_clone(c->st->shader, nir_def_instr(def));
++      nir_foreach_src(instr, clone_src, c);
++      nir_builder_instr_insert(c->b, instr);
++      res = nir_instr_def(instr);
++   }
++   _mesa_hash_table_insert(c->map, def, res);
++   return res;
++}
++
++static nir_def *
++inv_src(struct clone_ctx *c, nir_alu_instr *alu, unsigned i)
++{
++   return nir_channel(c->b, clone_expr(c, alu->src[i].src.ssa), alu->src[i].swizzle[0]);
++}
++
++/* How much an affine def changes when every induction variable advances by
++ * its step, or NULL if it does not change.
++ */
++static nir_def *
++iv_delta(struct clone_ctx *c, nir_def *def)
++{
++   struct lsr_state *st = c->st;
++   if (is_invariant(def, st->loop, 8))
++      return NULL;
++   struct lsr_iv *iv = find_iv(st, def);
++   if (iv)
++      return clone_expr(c, iv->step);
++
++   nir_builder *b = c->b;
++   nir_alu_instr *alu = nir_def_as_alu(def);
++   switch (alu->op) {
++   case nir_op_iadd:
++   case nir_op_isub: {
++      nir_def *d0 = iv_delta(c, alu->src[0].src.ssa);
++      nir_def *d1 = iv_delta(c, alu->src[1].src.ssa);
++      if (d1 && alu->op == nir_op_isub)
++         d1 = nir_ineg(b, d1);
++      return d0 && d1 ? nir_iadd(b, d0, d1) : d0 ? d0 : d1;
++   }
++   case nir_op_ineg: {
++      nir_def *d = iv_delta(c, alu->src[0].src.ssa);
++      return d ? nir_ineg(b, d) : NULL;
++   }
++   case nir_op_ishl: {
++      nir_def *d = iv_delta(c, alu->src[0].src.ssa);
++      return d ? nir_ishl(b, d, inv_src(c, alu, 1)) : NULL;
++   }
++   case nir_op_imul: {
++      unsigned v = is_invariant(alu->src[0].src.ssa, st->loop, 8) ? 1 : 0;
++      nir_def *d = iv_delta(c, alu->src[v].src.ssa);
++      return d ? nir_imul(b, d, inv_src(c, alu, 1 - v)) : NULL;
++   }
++   default:
++      UNREACHABLE("not affine");
++   }
++}
++
++static bool
++collect_ivs(struct lsr_state *st)
++{
++   nir_block *header = nir_loop_first_block(st->loop);
++   if (nir_block_num_preds(header) != 2)
++      return false;
++
++   nir_foreach_phi(phi, header) {
++      if (phi->def.num_components != 1 || st->num_ivs == ARRAY_SIZE(st->ivs))
++         continue;
++      nir_def *init = NULL, *upd = NULL;
++      nir_foreach_phi_src(src, phi) {
++         if (in_loop(src->pred, st->loop)) {
++            upd = src->src.ssa;
++            st->latch = src->pred;
++         } else {
++            init = src->src.ssa;
++         }
++      }
++      if (!init || !upd || !nir_def_is_alu(upd) || nir_def_as_alu(upd)->op != nir_op_iadd)
++         continue;
++      nir_alu_instr *add = nir_def_as_alu(upd);
++      for (unsigned i = 0; i < 2; i++) {
++         nir_def *s = add->src[1 - i].src.ssa;
++         if (add->src[i].src.ssa == &phi->def && add->src[i].swizzle[0] == 0 &&
++             add->src[1 - i].swizzle[0] == 0 && s->num_components == 1 &&
++             is_invariant(s, st->loop, 8)) {
++            st->ivs[st->num_ivs++] = (struct lsr_iv){ &phi->def, init, s };
++            break;
++         }
++      }
++   }
++   return st->latch != NULL;
++}
++
++static void
++collect_imuls(struct exec_list *list, nir_alu_instr **out, unsigned *n, unsigned max)
++{
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      switch (node->type) {
++      case nir_cf_node_block:
++         nir_foreach_instr(instr, nir_cf_node_as_block(node)) {
++            if (instr->type == nir_instr_type_alu && *n < max) {
++               nir_alu_instr *alu = nir_instr_as_alu(instr);
++               if (alu->op == nir_op_imul && alu->def.num_components == 1)
++                  out[(*n)++] = alu;
++            }
++         }
++         break;
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(node);
++         collect_imuls(&nif->then_list, out, n, max);
++         collect_imuls(&nif->else_list, out, n, max);
++         break;
++      }
++      default:
++         break;
++      }
++   }
++}
++
++static bool
++reduce_loop(nir_shader *shader, nir_loop *loop)
++{
++   if (nir_loop_has_continue_construct(loop))
++      return false;
++
++   struct lsr_state st = { .shader = shader, .loop = loop };
++   nir_cf_node *prev = nir_cf_node_prev(&loop->cf_node);
++   if (!prev || prev->type != nir_cf_node_block)
++      return false;
++   st.preheader = nir_cf_node_as_block(prev);
++   if (!collect_ivs(&st))
++      return false;
++
++   nir_alu_instr *imuls[64];
++   unsigned n = 0;
++   collect_imuls(&loop->body, imuls, &n, ARRAY_SIZE(imuls));
++
++   bool progress = false;
++   nir_builder b = nir_builder_at(nir_before_cf_node(&loop->cf_node));
++   struct hash_table *map = _mesa_pointer_hash_table_create(NULL);
++
++   struct clone_ctx c0 = { &b, &st, map };
++
++   for (unsigned i = 0; i < n; i++) {
++      nir_alu_instr *mul = imuls[i];
++      bool uses_iv = false;
++      if (!is_affine(&st, &mul->def, 8, &uses_iv) || !uses_iv)
++         continue;
++
++      nir_def *v0 = clone_expr(&c0, &mul->def);
++      nir_def *delta = iv_delta(&c0, &mul->def);
++      if (!delta)
++         delta = nir_imm_intN_t(&b, 0, mul->def.bit_size);
++
++      nir_phi_instr *phi = nir_phi_instr_create(shader);
++      nir_def_init(&phi->instr, &phi->def, 1, mul->def.bit_size);
++      nir_builder lb = nir_builder_at(nir_after_block_before_jump(st.latch));
++      nir_def *next = nir_iadd(&lb, &phi->def, delta);
++      nir_phi_instr_add_src(phi, st.preheader, v0);
++      nir_phi_instr_add_src(phi, st.latch, next);
++      nir_instr_insert(nir_before_block(nir_loop_first_block(loop)), &phi->instr);
++
++      nir_def_rewrite_uses(&mul->def, &phi->def);
++      if (st.num_ivs < ARRAY_SIZE(st.ivs))
++         st.ivs[st.num_ivs++] = (struct lsr_iv){ &phi->def, v0, delta };
++      progress = true;
++   }
++
++   _mesa_hash_table_destroy(map, NULL);
++   return progress;
++}
++
++static bool
++lsr_cf_list(nir_shader *shader, struct exec_list *list)
++{
++   bool progress = false;
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      switch (node->type) {
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(node);
++         progress |= lsr_cf_list(shader, &nif->then_list);
++         progress |= lsr_cf_list(shader, &nif->else_list);
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         progress |= lsr_cf_list(shader, &loop->body);
++         progress |= reduce_loop(shader, loop);
++         break;
++      }
++      default:
++         break;
++      }
++   }
++   return progress;
++}
++
++bool
++nir_opt_loop_strength_reduce(nir_shader *shader)
++{
++   bool progress = false;
++   nir_foreach_function_impl(impl, shader) {
++      if (lsr_cf_list(shader, &impl->body)) {
++         nir_progress(true, impl, nir_metadata_none);
++         progress = true;
++      } else {
++         nir_no_progress(impl);
++      }
++   }
++   return progress;
++}
+-- 
+2.55.0.windows.5
+

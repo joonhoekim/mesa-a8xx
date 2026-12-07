@@ -1,0 +1,38 @@
+From c7f870456467894a55e73c9a3e3e86d017cf20a4 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 18:04:32 +0900
+Subject: [PATCH] ir3: dispatch a8xx compute shaders with shared memory in
+ linear order
+
+The tiled work-item order (4x4 outer, 2x2 inner tiles) suits kernels
+that access images by local invocation ID, but on A840 it slows down
+shared-memory tiled matrix multiplies: with the linear order a GEMM
+kernel with 32x4 workgroups goes from 55.65 to 50.93 ms. Kernels without
+shared memory gain nothing from it and some lose, so keep the tiled
+order for them, and for shaders with quad derivative groups, which rely
+on it.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_nir.c | 4 +++-
+ 1 file changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 96a496f0..93a18166 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -1216,7 +1216,9 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
+       bool progress = false;
+       NIR_PASS(progress, s, ir3_nir_lower_subgroup_id_cs, shader);
+ 
+-      if (s->info.derivative_group == DERIVATIVE_GROUP_LINEAR)
++      if (s->info.derivative_group == DERIVATIVE_GROUP_LINEAR ||
++          (shader->compiler->gen >= 8 && s->info.shared_size &&
++           s->info.derivative_group != DERIVATIVE_GROUP_QUADS))
+          shader->cs.force_linear_dispatch = true;
+ 
+       /* ir3_nir_lower_subgroup_id_cs creates extra compute intrinsics which
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,31 @@
+From 85d6f7426091eedc96f476459d1f65a4c5a47f39 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 19:11:27 +0900
+Subject: [PATCH] ir3: reduce the strength of integer multiplies in loops
+
+Run nir_opt_loop_strength_reduce before the run-time unrolling. On an
+Adreno 840 a depthwise 3x3 convolution with four 32-bit multiplies per
+tap goes from 0.99 to 0.92 ms.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_nir.c | 2 ++
+ 1 file changed, 2 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
+index 93a18166..54972d0e 100644
+--- a/src/freedreno/ir3/ir3_nir.c
++++ b/src/freedreno/ir3/ir3_nir.c
+@@ -902,6 +902,8 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+ 
+    struct ir3_optimize_options unroll_options = {};
+    ir3_optimize_loop(compiler, &unroll_options, s);
++   if (OPT(s, nir_opt_loop_strength_reduce))
++      ir3_optimize_loop(compiler, &unroll_options, s);
+    if (mesa_shader_stage_is_compute(s->info.stage) &&
+        OPT(s, nir_opt_loop_unroll_runtime, 4, 80))
+       ir3_optimize_loop(compiler, &unroll_options, s);
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,39 @@
+From ffd7ddac5808cd2219b8df66730490730e99b29b Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 06:15:10 +0900
+Subject: [PATCH] spirv: treat FPFastMathMode Fast as allowing everything
+
+The Fast bit means all fast-math optimizations are allowed. clang emits
+only this bit for -cl-fast-relaxed-math, without AllowContract,
+AllowReassoc, AllowTransform, NSZ, NotNaN or NotInf. handle_fp_fast_math()
+only looked at the fine-grained bits, so every decorated instruction of a
+fast-relaxed-math kernel ended up exact and preserving signed zero, Inf
+and NaN: the opposite of what was asked for.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/spirv/vtn_alu.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
+
+diff --git a/src/compiler/spirv/vtn_alu.c b/src/compiler/spirv/vtn_alu.c
+index 38c01c33..90a5d556 100644
+--- a/src/compiler/spirv/vtn_alu.c
++++ b/src/compiler/spirv/vtn_alu.c
+@@ -419,6 +419,13 @@ handle_fp_fast_math(struct vtn_builder *b, UNUSED struct vtn_value *val,
+ 
+    /* Decoration overrides defaults. */
+    b->nb.fp_math_ctrl = 0;
++
++   /* Fast allows everything; OpenCL compilers emit it for fast relaxed math
++    * without the finer-grained bits.
++    */
++   if (dec->operands[0] & SpvFPFastMathModeFastMask)
++      return;
++
+    if (!(dec->operands[0] & SpvFPFastMathModeAllowContractMask))
+       b->nb.fp_math_ctrl |= nir_fp_no_contract;
+    if (!(dec->operands[0] & SpvFPFastMathModeAllowReassocMask))
+-- 
+2.55.0.windows.5
+

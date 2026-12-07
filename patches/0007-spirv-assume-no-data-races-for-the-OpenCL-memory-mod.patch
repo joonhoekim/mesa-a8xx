@@ -1,0 +1,41 @@
+From 74d5b780785aa4c210649fe5c6d186d1db6685cb Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 04:42:32 +0900
+Subject: [PATCH] spirv: assume no data races for the OpenCL memory model
+
+Like the Vulkan memory model, the OpenCL memory model makes data races
+undefined: non-atomic accesses to the same location from different
+work-items without synchronization have no defined result. Set
+shader_info::assume_no_data_races for it, so drivers that ask for
+nir_divergence_uniform_load_tears can treat a non-atomic load from a
+uniform address as uniform.
+
+Without this, a load through a kernel argument such as
+"const __global float *restrict coeff" indexed by a uniform loop counter
+is divergent on freedreno, because the read-only qualifier does not reach
+NIR (access=none).
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/spirv/spirv_to_nir.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/compiler/spirv/spirv_to_nir.c b/src/compiler/spirv/spirv_to_nir.c
+index 23fa64b4..9f71986f 100644
+--- a/src/compiler/spirv/spirv_to_nir.c
++++ b/src/compiler/spirv/spirv_to_nir.c
+@@ -5121,7 +5121,10 @@ vtn_handle_preamble_instruction(struct vtn_builder *b, SpvOp opcode,
+       switch (w[2]) {
+       case SpvMemoryModelSimple:
+       case SpvMemoryModelGLSL450:
++         break;
+       case SpvMemoryModelOpenCL:
++         /* Data races are undefined behaviour in the OpenCL memory model. */
++         b->shader->info.assume_no_data_races = true;
+          break;
+       case SpvMemoryModelVulkan:
+          vtn_fail_if(!b->supported_capabilities.VulkanMemoryModel,
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,34 @@
+From 0b5c70b4d564863bdfedc090e1d9732e0fd174fb Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 04:46:22 +0900
+Subject: [PATCH] freedreno: allocate global buffers cached-coherent
+
+Buffers created with PIPE_BIND_GLOBAL (OpenCL buffers through rusticl)
+are read back by the CPU all the time: clEnqueueReadBuffer, mapped
+reads, printf. With write-combined memory every such read is uncached
+("wc readback" with FD_MESA_DEBUG=perf). Allocate them cached-coherent
+when the kernel supports it; fd_bo_new() drops the flag otherwise.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/gallium/drivers/freedreno/freedreno_resource.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/gallium/drivers/freedreno/freedreno_resource.c b/src/gallium/drivers/freedreno/freedreno_resource.c
+index 104072a3..334fb91d 100644
+--- a/src/gallium/drivers/freedreno/freedreno_resource.c
++++ b/src/gallium/drivers/freedreno/freedreno_resource.c
+@@ -194,6 +194,9 @@ realloc_bo(struct fd_resource *rsc, uint32_t size)
+       COND((prsc->usage == PIPE_USAGE_STAGING) &&
+            (prsc->flags & PIPE_RESOURCE_FLAG_MAP_COHERENT),
+            FD_BO_CACHED_COHERENT) |
++      COND((prsc->target == PIPE_BUFFER) && (prsc->bind & PIPE_BIND_GLOBAL) &&
++           !(prsc->bind & (PIPE_BIND_SHARED | PIPE_BIND_SCANOUT)),
++           FD_BO_CACHED_COHERENT) |
+       COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
+       COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
+ 
+-- 
+2.55.0.windows.5
+

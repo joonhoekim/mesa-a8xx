@@ -1,0 +1,223 @@
+# Mesa patches for Adreno 8xx compute (Turnip and rusticl)
+
+39 patches on upstream [Mesa](https://gitlab.freedesktop.org/mesa/mesa) that make Vulkan compute (Turnip) and
+OpenCL (rusticl on freedreno) faster on the Adreno 840, plus a few fixes found on the way. They are the source of
+the `mesa-*` releases of [tb323fu-linux](https://github.com/joonhoekim/tb323fu-linux) (Linux on the Lenovo Y700
+Gen 5, TB323FU), which until now were published as binaries only. This repository says what is in those binaries
+and lets you build them yourself.
+
+- **Read them:** the site built from this repository shows each patch with notes next to the code
+  (`python3 tools/site.py`, then open `_site/index.html`).
+- **Base:** Mesa `main` at the commit in [`BASE`](BASE) (27.0.0-devel, 2026-11-28).
+- **Matches:** the source tree after the last patch is the tree the `mesa-2026.11.29` release was built from. The
+  commit messages were rewritten for this repository, so the commit ids, and the id the released driver reports,
+  differ.
+- **Upstream:** none of this has been sent to Mesa yet. Most of it is not specific to one device (see the table);
+  the plan is to send it as merge requests in the groups the patches form.
+- **Measured on** an Adreno 840 only (Snapdragon 8 Elite Gen 5). The results per release are in the
+  [release notes](https://github.com/joonhoekim/tb323fu-linux/releases) and in
+  [Performance](https://github.com/joonhoekim/tb323fu-linux/blob/main/docs/performance.md).
+
+## Build
+
+On an arm64 Debian 13 (trixie) system or container:
+
+```sh
+apt install build-essential git ca-certificates pkg-config meson ninja-build cmake bison flex \
+  python3-mako python3-yaml python3-packaging python3-ply glslang-tools spirv-tools \
+  llvm-19-dev libclang-19-dev libclang-cpp19-dev clang-19 libclc-19-dev libpolly-19-dev \
+  rustc cargo bindgen cbindgen rustfmt \
+  libdrm-dev libexpat1-dev libudev-dev libzstd-dev zlib1g-dev libelf-dev libxml2-dev libffi-dev \
+  libwayland-dev wayland-protocols libwayland-egl-backend-dev \
+  libx11-dev libx11-xcb-dev libxcb1-dev libxcb-dri3-dev libxcb-present-dev libxcb-sync-dev \
+  libxcb-shm0-dev libxcb-randr0-dev libxcb-xfixes0-dev \
+  libxshmfence-dev libxrandr-dev libxext-dev libxfixes-dev
+./build.sh
+```
+
+Mesa at this base asks for rustc 1.85 or newer, which is what trixie has; the release was built with 1.96 from
+trixie-backports, and that is the only version tried. If a newer LLVM is installed next to 19, check that
+`llvm-config` is the one from LLVM 19.
+
+[`build.sh`](build.sh) fetches Mesa at the base commit, applies the patches, builds a static SPIRV-LLVM-Translator
+for LLVM 19 and then Mesa with LLVM, clang and libclc linked in, the way the release is built. The result is in
+`work/stage`: `usr/lib/libvulkan_freedreno.so` and `usr/lib/libRusticlOpenCL.so.*`, with their ICD files under
+`usr/share/vulkan/icd.d` and `etc/OpenCL/vendors`. To try them without installing, copy the two ICD files, put
+the full path of the library in each copy, and point `VK_DRIVER_FILES` and `OCL_ICD_VENDORS` at the copies. rusticl
+also needs `RUSTICL_ENABLE=freedreno`. The build takes about half an hour on the Y700 Gen 5 itself and downloads
+the translator and one Meson subproject (wayland-protocols).
+
+The build is not bit-for-bit reproducible: the toolchain comes from whatever Debian has at the time and the
+translator from the head of its `llvm_release_190` branch.
+
+To use the patches on another Mesa tree: `git am patches/*.patch` on the base commit, then rebase.
+
+## Patches
+
+In topic order. The patch files have the full explanations.
+
+<!-- PATCHES -->
+### Fixes
+
+Bugs that are independent of the rest.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0001 | [spirv: read the fast-math decorations of OpenCL.std results](patches/0001-spirv-read-the-fast-math-decorations-of-OpenCL.std-r.patch) | fix |
+| 0002 | [spirv: treat FPFastMathMode Fast as allowing everything](patches/0002-spirv-treat-FPFastMathMode-Fast-as-allowing-everythi.patch) | fix |
+| 0003 | [freedreno/a6xx: actually write the autotune fence on a7xx+](patches/0003-freedreno-a6xx-actually-write-the-autotune-fence-on-.patch) | a7xx and a8xx, fix |
+
+### OpenCL fast math
+
+Honour `-cl-fast-relaxed-math` in division, sin and cos.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0004 | [nir/scale_fdiv: leave fast-math divisions alone](patches/0004-nir-scale_fdiv-leave-fast-math-divisions-alone.patch) |  |
+| 0005 | [spirv: optionally lower fast-math OpenCL sin and cos to fsin/fcos](patches/0005-spirv-optionally-lower-fast-math-OpenCL-sin-and-cos-.patch) |  |
+| 0006 | [rusticl: use native sin and cos under fast relaxed math](patches/0006-rusticl-use-native-sin-and-cos-under-fast-relaxed-ma.patch) |  |
+
+### Uniform global loads
+
+Load a value that every fiber reads from the same address once per wave.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0007 | [spirv: assume no data races for the OpenCL memory model](patches/0007-spirv-assume-no-data-races-for-the-OpenCL-memory-mod.patch) |  |
+| 0008 | [ir3: load uniform global values in one fiber](patches/0008-ir3-load-uniform-global-values-in-one-fiber.patch) |  |
+
+### Local-size variants
+
+Compile an OpenCL kernel for the local size it is enqueued with.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0009 | [rusticl/kernel: compile a variant for the local size of the enqueue](patches/0009-rusticl-kernel-compile-a-variant-for-the-local-size-.patch) |  |
+
+### Buffer memory
+
+CPU reads of OpenCL buffers no longer go through write-combined memory.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0010 | [freedreno: allocate global buffers cached-coherent](patches/0010-freedreno-allocate-global-buffers-cached-coherent.patch) |  |
+
+### Adreno 840 scalar ALU
+
+A device setting.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0011 | [freedreno: disable the scalar ALU on Adreno 840](patches/0011-freedreno-disable-the-scalar-ALU-on-Adreno-840.patch) | Adreno 840 |
+
+### Private arrays and constant tables
+
+Keep small arrays and lookup tables out of memory.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0012 | [nir/deref: turn array-to-pointer decay casts into array derefs](patches/0012-nir-deref-turn-array-to-pointer-decay-casts-into-arr.patch) |  |
+| 0013 | [nir: add a pass that turns small constant table lookups into selects](patches/0013-nir-add-a-pass-that-turns-small-constant-table-looku.patch) |  |
+| 0014 | [rusticl: lower small constant arrays to selects](patches/0014-rusticl-lower-small-constant-arrays-to-selects.patch) |  |
+
+### Run-time loop unrolling
+
+Unroll loops whose trip count is only known at run time.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0015 | [nir: add a pass that partially unrolls loops with a run-time trip count](patches/0015-nir-add-a-pass-that-partially-unrolls-loops-with-a-r.patch) |  |
+| 0016 | [ir3: unroll loops with run-time trip counts by four](patches/0016-ir3-unroll-loops-with-run-time-trip-counts-by-four.patch) |  |
+
+### Signed division
+
+Divide by powers of two without a multiply.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0017 | [nir/algebraic: divide signed values by powers of two with shifts](patches/0017-nir-algebraic-divide-signed-values-by-powers-of-two-.patch) |  |
+
+### Compute dispatch order on a8xx
+
+Launch workgroups and work-items in linear order where that is faster.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0018 | [tu: launch compute workgroups linearly on a8xx](patches/0018-tu-launch-compute-workgroups-linearly-on-a8xx.patch) | a8xx |
+| 0019 | [freedreno/a6xx: launch compute workgroups linearly on a8xx](patches/0019-freedreno-a6xx-launch-compute-workgroups-linearly-on.patch) | a8xx |
+| 0020 | [ir3: dispatch a8xx compute shaders with shared memory in linear order](patches/0020-ir3-dispatch-a8xx-compute-shaders-with-shared-memory.patch) | a8xx |
+
+### Loop strength reduction
+
+Replace integer multiplies by induction variables.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0021 | [nir: add a strength reduction pass for integer multiplies in loops](patches/0021-nir-add-a-strength-reduction-pass-for-integer-multip.patch) |  |
+| 0022 | [ir3: reduce the strength of integer multiplies in loops](patches/0022-ir3-reduce-the-strength-of-integer-multiplies-in-loo.patch) |  |
+
+### ir3 code generation for compute
+
+Register pressure and SSBO loads at uniform addresses.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0023 | [ir3: aim for more waves for a8xx compute shaders](patches/0023-ir3-aim-for-more-waves-for-a8xx-compute-shaders.patch) | a8xx |
+| 0024 | [ir3: load SSBO values at uniform addresses with ldib, not isam](patches/0024-ir3-load-SSBO-values-at-uniform-addresses-with-ldib-.patch) |  |
+
+### Store forwarding
+
+A load after an if that stores in both branches takes the stored value.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0025 | [nir: add nir_opt_if_store_forward](patches/0025-nir-add-nir_opt_if_store_forward.patch) |  |
+| 0026 | [ir3: forward stores at if merges to loads](patches/0026-ir3-forward-stores-at-if-merges-to-loads.patch) |  |
+
+### Texel-buffer reads
+
+Read OpenCL buffers nothing writes through the texture path, which caches them.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0027 | [rusticl: read const restrict global buffers through texel buffers](patches/0027-rusticl-read-const-restrict-global-buffers-through-t.patch) |  |
+| 0028 | [ir3: read const restrict OpenCL buffers through texel buffers](patches/0028-ir3-read-const-restrict-OpenCL-buffers-through-texel.patch) |  |
+| 0029 | [rusticl: read const global buffers that share no buffer through texel buffers](patches/0029-rusticl-read-const-global-buffers-that-share-no-buff.patch) |  |
+| 0030 | [rusticl: read 8- and 16-bit const global data through texel buffers](patches/0030-rusticl-read-8-and-16-bit-const-global-data-through-.patch) |  |
+| 0031 | [rusticl: read unwritten global buffers through texel buffers without const](patches/0031-rusticl-read-unwritten-global-buffers-through-texel-.patch) |  |
+
+### More ir3, freedreno and rusticl changes
+
+Double wavesize, loop unrolling limit, predication, queue flushing.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0032 | [freedreno: allow double wavesize for compute on dual-wave devices](patches/0032-freedreno-allow-double-wavesize-for-compute-on-dual-.patch) | a8xx |
+| 0033 | [ir3: unroll loops whose loads can be pipelined more aggressively](patches/0033-ir3-unroll-loops-whose-loads-can-be-pipelined-more-a.patch) |  |
+| 0034 | [ir3: do not predicate blocks with transcendental instructions](patches/0034-ir3-do-not-predicate-blocks-with-transcendental-inst.patch) |  |
+| 0035 | [rusticl/queue: hand work to the queue thread before the application flushes](patches/0035-rusticl-queue-hand-work-to-the-queue-thread-before-t.patch) |  |
+
+### GPU clock while the CPU waits
+
+Tell the kernel when someone is blocked on a fence.
+
+| # | Patch | Applies to |
+|---|---|---|
+| 0036 | [freedreno/drm: ask for wait boost when waiting on a fence](patches/0036-freedreno-drm-ask-for-wait-boost-when-waiting-on-a-f.patch) |  |
+| 0037 | [util/u_sync_provider: pass a wait deadline to the kernel when asked](patches/0037-util-u_sync_provider-pass-a-wait-deadline-to-the-ker.patch) |  |
+| 0038 | [vulkan/drm_syncobj: ask for a wait deadline on blocking waits](patches/0038-vulkan-drm_syncobj-ask-for-a-wait-deadline-on-blocki.patch) |  |
+| 0039 | [tu: ask for a syncobj wait deadline with the msm backend](patches/0039-tu-ask-for-a-syncobj-wait-deadline-with-the-msm-back.patch) |  |
+<!-- /PATCHES -->
+
+"Applies to" names a GPU generation where the code is gated on one. The other patches are not gated: the changes
+to existing spirv and nir code (0001, 0002, 0007, 0012, 0017) reach every driver, the new nir passes and the Vulkan
+runtime change (0038) only the drivers that use them, the rusticl patches every rusticl driver (the texel-buffer
+ones only where the driver opts in), and the freedreno and ir3 ones every generation those code paths cover.
+
+Every patch carries `Assisted-by: LLM`: the changes were developed and written with an LLM, and measured and
+checked on the device.
+
+## License
+
+The patches change Mesa and are under the licenses of the files they touch (MIT for all of them); the new files
+carry `SPDX-License-Identifier: MIT`. The scripts in this repository are MIT as well, see [LICENSE](LICENSE).

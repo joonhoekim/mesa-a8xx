@@ -1,0 +1,82 @@
+From 618af0df7add88e5e767dde2518603d4c6226478 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 05:01:12 +0900
+Subject: [PATCH] spirv: optionally lower fast-math OpenCL sin and cos to
+ fsin/fcos
+
+With -cl-fast-relaxed-math, clang decorates the OpenCL.std sin and cos
+calls with FPFastMathMode Fast, and the OpenCL C specification then only
+requires an absolute error of 2^-11 in [-pi, pi]. vtn still calls the
+libclc implementations, which do full range reduction in software:
+about 900 ALU instructions for a kernel that calls each once in a loop.
+
+Add spirv_to_nir_options::opencl_native_fast_sincos. When set, sin and
+cos results decorated with FPFastMathMode Fast or AllowTransform become
+fsin and fcos, as native_sin and native_cos already do.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/spirv/nir_spirv.h  |  6 ++++++
+ src/compiler/spirv/vtn_opencl.c | 22 ++++++++++++++++++++++
+ 2 files changed, 28 insertions(+)
+
+diff --git a/src/compiler/spirv/nir_spirv.h b/src/compiler/spirv/nir_spirv.h
+index 22565dba..b9ae7f02 100644
+--- a/src/compiler/spirv/nir_spirv.h
++++ b/src/compiler/spirv/nir_spirv.h
+@@ -71,6 +71,12 @@ struct spirv_to_nir_options {
+    /* Whether or not printf is supported */
+    bool printf;
+ 
++   /* Lower OpenCL.std sin and cos to fsin and fcos when the result allows
++    * fast-math transformations (-cl-fast-relaxed-math), instead of calling
++    * the libclc implementations.
++    */
++   bool opencl_native_fast_sincos;
++
+    /* Whether or not the driver wants consume debug information (Debugging purposes). */
+    bool debug_info;
+ 
+diff --git a/src/compiler/spirv/vtn_opencl.c b/src/compiler/spirv/vtn_opencl.c
+index 824b01ea..f6f903aa 100644
+--- a/src/compiler/spirv/vtn_opencl.c
++++ b/src/compiler/spirv/vtn_opencl.c
+@@ -1137,12 +1137,34 @@ handle_shuffle2(struct vtn_builder *b, uint32_t opcode,
+    return nir_vec(&b->nb, outres, out_elems);
+ }
+ 
++static void
++fast_math_transform_cb(struct vtn_builder *b, struct vtn_value *val, int member,
++                       const struct vtn_decoration *dec, void *data)
++{
++   bool *allowed = data;
++   if (dec->decoration == SpvDecorationFPFastMathMode &&
++       (dec->operands[0] & (SpvFPFastMathModeFastMask |
++                            SpvFPFastMathModeAllowTransformMask)))
++      *allowed = true;
++}
++
+ bool
+ vtn_handle_opencl_instruction(struct vtn_builder *b, SpvOp ext_opcode,
+                               const uint32_t *w, unsigned count)
+ {
+    enum OpenCLstd_Entrypoints cl_opcode = (enum OpenCLstd_Entrypoints) ext_opcode;
+ 
++   if ((cl_opcode == OpenCLstd_Sin || cl_opcode == OpenCLstd_Cos) &&
++       b->options->opencl_native_fast_sincos &&
++       glsl_get_bit_size(vtn_get_type(b, w[1])->type) == 32) {
++      bool allowed = false;
++      vtn_foreach_decoration(b, vtn_untyped_value(b, w[2]), fast_math_transform_cb, &allowed);
++      if (allowed) {
++         cl_opcode = cl_opcode == OpenCLstd_Sin ? OpenCLstd_Native_sin : OpenCLstd_Native_cos;
++         ext_opcode = (SpvOp)cl_opcode;
++      }
++   }
++
+    switch (cl_opcode) {
+    case OpenCLstd_Fabs:
+    case OpenCLstd_SAbs:
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,252 @@
+From dacb12ad297587cba9fc8085c23b84422ad63a3c Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 10:22:42 +0900
+Subject: [PATCH] rusticl: read const global buffers that share no buffer
+ through texel buffers
+
+The texel-buffer path for global const T* restrict arguments also helps
+arguments declared const without restrict, such as a convolution that
+reads const global float* src.
+
+Such an argument is read as a texel buffer only when every global store in
+the kernel goes through a kernel argument and nothing else writes global
+memory (no atomics, image stores or stores through other pointers), and,
+at launch, when no other argument is bound to the same buffer, a sub-buffer
+of it, an image created from it, or an SVM or device address. Otherwise the
+default build runs, as for unaligned buffers.
+
+Adreno 840, a horizontal convolution of diameter 19 over 2560x2823:
+3.86 to 1.51 ms, same output.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ .../nir/nir_shader_compiler_options.h         |  5 +-
+ src/gallium/frontends/rusticl/core/kernel.rs  | 57 +++++++++++++++----
+ src/gallium/frontends/rusticl/rusticl_nir.c   | 17 ++++++
+ src/gallium/frontends/rusticl/rusticl_nir.h   |  2 +
+ 4 files changed, 69 insertions(+), 12 deletions(-)
+
+diff --git a/src/compiler/nir/nir_shader_compiler_options.h b/src/compiler/nir/nir_shader_compiler_options.h
+index 4290c8e3..35d13ef6 100644
+--- a/src/compiler/nir/nir_shader_compiler_options.h
++++ b/src/compiler/nir/nir_shader_compiler_options.h
+@@ -746,8 +746,9 @@ typedef struct nir_shader_compiler_options {
+    bool has_global_offset;
+ 
+    /**
+-    * Read OpenCL global buffer arguments that are both const and restrict
+-    * through texel buffers rather than global loads.
++    * Read const OpenCL global buffer arguments through texel buffers rather
++    * than global loads: restrict ones, and others when every write goes
++    * through another argument and no other argument shares their buffer.
+     */
+    bool prefer_txf_for_restrict_global;
+ 
+diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
+index 80460fda..0686a745 100644
+--- a/src/gallium/frontends/rusticl/core/kernel.rs
++++ b/src/gallium/frontends/rusticl/core/kernel.rs
+@@ -145,9 +145,10 @@ enum CompiledKernelArgType {
+     WorkDim,
+     WorkGroupOffsets,
+     NumWorkgroups,
+-    /// A read-only global buffer argument also bound as a texel buffer: API argument index and
+-    /// 32-bit components per texel. `offset` is the texture index.
+-    RoTexture(usize, u8),
++    /// A read-only global buffer argument also bound as a texel buffer: API argument index,
++    /// 32-bit components per texel, and whether no other argument may share its buffer (const
++    /// without restrict). `offset` is the texture index.
++    RoTexture(usize, u8, bool),
+ }
+ 
+ #[derive(Hash, PartialEq, Eq, Clone)]
+@@ -299,10 +300,11 @@ impl CompiledKernelArg {
+                         blob_write_uint8(blob, 10);
+                         blob_write_uint32(blob, idx as u32)
+                     }
+-                    CompiledKernelArgType::RoTexture(idx, comps) => {
++                    CompiledKernelArgType::RoTexture(idx, comps, unique) => {
+                         blob_write_uint8(blob, 11);
+                         blob_write_uint32(blob, idx as u32);
+-                        blob_write_uint8(blob, comps)
++                        blob_write_uint8(blob, comps);
++                        blob_write_uint8(blob, unique.into())
+                     }
+                 };
+             }
+@@ -341,7 +343,8 @@ impl CompiledKernelArg {
+                     11 => {
+                         let idx = blob_read_uint32(blob) as usize;
+                         let comps = blob_read_uint8(blob);
+-                        CompiledKernelArgType::RoTexture(idx, comps)
++                        let unique = blob_read_uint8(blob) != 0;
++                        CompiledKernelArgType::RoTexture(idx, comps, unique)
+                     }
+                     _ => return None,
+                 };
+@@ -588,7 +591,7 @@ impl NirKernelBuild {
+             })
+             .count();
+         self.compiled_args.iter().all(|arg| {
+-            let CompiledKernelArgType::RoTexture(idx, comps) = arg.kind else {
++            let CompiledKernelArgType::RoTexture(idx, comps, unique) = arg.kind else {
+                 return true;
+             };
+             if arg.offset != sviews {
+@@ -603,6 +606,32 @@ impl NirKernelBuild {
+             let texels = (buffer.size - offset) / (4 * comps as usize);
+             start % caps.texture_buffer_offset_alignment as usize == 0
+                 && texels <= caps.max_texel_buffer_elements as usize
++                && (!unique || Self::buffer_unshared(idx, buffer, arg_values, buffer_arcs))
++        })
++    }
++
++    /// Whether no argument other than `idx` can reach the memory of `buffer`.
++    fn buffer_unshared(
++        idx: usize,
++        buffer: &Arc<Buffer>,
++        arg_values: &[Option<KernelArgValue>],
++        buffer_arcs: &HashMap<usize, Arc<Buffer>>,
++    ) -> bool {
++        let root = |b: &Arc<Buffer>| match b.parent() {
++            Some(Mem::Buffer(p)) => Arc::as_ptr(p) as usize,
++            _ => Arc::as_ptr(b) as usize,
++        };
++        let own = root(buffer);
++        arg_values.iter().enumerate().all(|(j, v)| match v {
++            _ if j == idx => true,
++            Some(KernelArgValue::Buffer { buffer, .. }) => {
++                root(&buffer_arcs[&(buffer.as_ptr() as usize)]) != own
++            }
++            Some(KernelArgValue::Image(image)) => image
++                .upgrade()
++                .is_some_and(|i| !matches!(i.parent(), Some(Mem::Buffer(p)) if root(p) == own)),
++            Some(KernelArgValue::SVM(_) | KernelArgValue::BDA(_)) => false,
++            _ => true,
+         })
+     }
+ 
+@@ -1156,27 +1185,35 @@ fn compile_nir_variant(
+     if variant != NirKernelVariant::Default && nir_options.prefer_txf_for_restrict_global {
+         let zero = clc_kernel_arg_type_qualifier(0);
+         let mut ro_mask = 0u64;
++        let mut restrict_mask = 0u64;
+         for (i, arg) in args.iter().enumerate() {
+             let tq = arg.spirv.type_qualifier;
+             if i < 64
+                 && arg.kind == KernelArgType::MemGlobal
+                 && !arg.dead
+                 && tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_CONST != zero
+-                && tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_RESTRICT != zero
+             {
+                 ro_mask |= 1 << i;
++                if tq & clc_kernel_arg_type_qualifier::CLC_KERNEL_ARG_TYPE_RESTRICT != zero {
++                    restrict_mask |= 1 << i;
++                }
+             }
+         }
+         if ro_mask != 0 {
+             let mut st = rusticl_ro_tex_state {
+                 ro_mask: ro_mask,
++                restrict_mask: restrict_mask,
+                 max_textures: dev.max_samplers(),
+                 ..Default::default()
+             };
+             nir_pass!(nir, rusticl_lower_ro_global_to_tex, &mut st);
+             for k in 0..st.num as usize {
+                 compiled_args.push(CompiledKernelArg {
+-                    kind: CompiledKernelArgType::RoTexture(st.arg[k] as usize, st.comps[k] as u8),
++                    kind: CompiledKernelArgType::RoTexture(
++                        st.arg[k] as usize,
++                        st.comps[k] as u8,
++                        st.unique[k],
++                    ),
+                     offset: st.tex[k] as usize,
+                     dead: false,
+                 });
+@@ -2079,7 +2116,7 @@ impl Kernel {
+                             }
+                         }
+                     }
+-                    CompiledKernelArgType::RoTexture(idx, comps) => {
++                    CompiledKernelArgType::RoTexture(idx, comps, _) => {
+                         let Some(KernelArgValue::Buffer { buffer, offset }) = &arg_values[idx]
+                         else {
+                             unreachable!("checked by ro_textures_usable");
+diff --git a/src/gallium/frontends/rusticl/rusticl_nir.c b/src/gallium/frontends/rusticl/rusticl_nir.c
+index 34910531..50a7230f 100644
+--- a/src/gallium/frontends/rusticl/rusticl_nir.c
++++ b/src/gallium/frontends/rusticl/rusticl_nir.c
+@@ -293,12 +293,16 @@ rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *sta
+    for (unsigned i = 0; i < 64; i++)
+       args[i] = (struct ro_tex_arg){ .bad = !(state->ro_mask & BITFIELD64_BIT(i)), .comps = 4 };
+ 
++   bool untraced_write = false;
+    nir_foreach_block(block, impl) {
+       nir_foreach_instr(instr, block) {
+          if (instr->type != nir_instr_type_intrinsic)
+             continue;
+          nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
+          int loc;
++         if (intr->intrinsic != nir_intrinsic_store_global_offset &&
++             nir_intrinsic_writes_external_memory(intr))
++            untraced_write = true;
+          switch (intr->intrinsic) {
+          case nir_intrinsic_load_global_offset: {
+             loc = ro_tex_base_loc(intr->src[0].ssa);
+@@ -313,6 +317,8 @@ rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *sta
+             loc = ro_tex_base_loc(intr->src[1].ssa);
+             if (loc >= 0)
+                args[loc].bad = true;
++            else
++               untraced_write = true;
+             break;
+          default:
+             break;
+@@ -320,6 +326,16 @@ rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *sta
+       }
+    }
+ 
++   /* Without restrict, an argument may only be read as a texel buffer if every write goes
++    * through another argument: the launch then makes sure no other argument shares its buffer.
++    */
++   if (untraced_write) {
++      for (unsigned i = 0; i < 64; i++) {
++         if (!(state->restrict_mask & BITFIELD64_BIT(i)))
++            args[i].bad = true;
++      }
++   }
++
+    int tex_of_loc[64];
+    unsigned first = nir->info.num_textures;
+    state->num = 0;
+@@ -331,6 +347,7 @@ rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *sta
+       state->arg[state->num] = i;
+       state->comps[state->num] = args[i].comps;
+       state->tex[state->num] = first + state->num;
++      state->unique[state->num] = !(state->restrict_mask & BITFIELD64_BIT(i));
+       state->num++;
+    }
+    if (!state->num)
+diff --git a/src/gallium/frontends/rusticl/rusticl_nir.h b/src/gallium/frontends/rusticl/rusticl_nir.h
+index 4867a57e..7d3815be 100644
+--- a/src/gallium/frontends/rusticl/rusticl_nir.h
++++ b/src/gallium/frontends/rusticl/rusticl_nir.h
+@@ -24,11 +24,13 @@ bool rusticl_insert_libclc_config(nir_shader *nir);
+ 
+ struct rusticl_ro_tex_state {
+     uint64_t ro_mask;
++    uint64_t restrict_mask;
+     uint32_t max_textures;
+     uint32_t num;
+     uint32_t arg[32];
+     uint32_t comps[32];
+     uint32_t tex[32];
++    bool unique[32];
+ };
+ 
+ bool rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *state);
+-- 
+2.55.0.windows.5
+

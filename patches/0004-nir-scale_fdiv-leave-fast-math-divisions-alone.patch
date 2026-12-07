@@ -1,0 +1,38 @@
+From a228bf748e3754d865f2b76edc7fdbe5b38f9bf4 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 06:15:10 +0900
+Subject: [PATCH] nir/scale_fdiv: leave fast-math divisions alone
+
+nir_scale_fdiv() scales very large and very small denominators so that
+the reciprocal stays in range. Under -cl-fast-relaxed-math the OpenCL
+specification only bounds x / y for y in [2^-126, 2^126], so divisions
+with no fp_math_ctrl restrictions at all do not need it. Skipping it also
+lets a / sqrt(b) become a * rsq(b).
+
+Only fully fast divisions are skipped. Skipping every division without
+nir_fp_no_transform breaks the non-relaxed fp32 and fp16 cases of
+OpenCL-CTS math_brute_force divide.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/nir_scale_fdiv.c | 3 +++
+ 1 file changed, 3 insertions(+)
+
+diff --git a/src/compiler/nir/nir_scale_fdiv.c b/src/compiler/nir/nir_scale_fdiv.c
+index 018b2319..dfad4209 100644
+--- a/src/compiler/nir/nir_scale_fdiv.c
++++ b/src/compiler/nir/nir_scale_fdiv.c
+@@ -46,6 +46,9 @@ nir_scale_fdiv_instr(nir_builder *b, nir_alu_instr *alu, UNUSED void *_data)
+       return true;
+    }
+    case 32: {
++      if (alu->fp_math_ctrl == nir_fp_fast_math)
++         return false;
++
+       b->cursor = nir_before_instr(&alu->instr);
+ 
+       nir_def *orig_a = nir_ssa_for_alu_src(b, alu, 0);
+-- 
+2.55.0.windows.5
+

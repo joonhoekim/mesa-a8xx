@@ -1,0 +1,557 @@
+From 10429d0ad0cd629fa06cf9a5530590a0a9529dcc Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 13:42:37 +0900
+Subject: [PATCH] nir: add a pass that partially unrolls loops with a run-time
+ trip count
+
+nir_opt_loop_unroll only unrolls loops with a known or guessed trip count.
+A loop like
+
+  for (i = tid; i < n; i += s) acc += f(buf[i]);
+
+with n and s known only at run time stays rolled, and on a GPU without
+out-of-order execution each iteration waits for its own load.
+
+nir_opt_loop_unroll_runtime(shader, factor, max_cost) turns such loops into
+a loop that runs `factor` copies of the body per iteration, guarded by the
+condition for both the first and the last of them, followed by the
+original loop for the remaining iterations. Checking both ends is valid
+for either sign of the step as long as i + (factor - 1) * s does not wrap
+past i, which the guard checks as well (integer overflow is defined in
+SPIR-V, so it cannot be assumed away).
+
+Candidates: innermost loops with a single trivial terminator, an integer
+comparison of a header phi i = phi(init, i + s) with a loop-invariant
+limit and step (constants, values defined outside the loop, or reorderable
+loads and ALU computed from them in the loop), a memory load, no barrier,
+no other jump, no cross-lane intrinsic (the copies run with different sets
+of active lanes), a maximum trip count, if known, of at least `factor`,
+and a cost below max_cost.
+
+In the unrolled loop, pure ALU and speculatable instructions at the start
+of an if are moved before it, so the loads of all copies can be issued
+together.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/nir.h                 |   1 +
+ src/compiler/nir/nir_opt_loop_unroll.c | 486 +++++++++++++++++++++++++
+ 2 files changed, 487 insertions(+)
+
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index bde8c6f6..03a4cf8e 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -7198,6 +7198,7 @@ bool nir_opt_licm(nir_shader *shader,
+ bool nir_opt_loop(nir_shader *shader);
+ 
+ bool nir_opt_loop_unroll(nir_shader *shader);
++bool nir_opt_loop_unroll_runtime(nir_shader *shader, unsigned factor, unsigned max_cost);
+ 
+ typedef enum {
+    nir_move_const_undef =              BITFIELD_BIT(0),
+diff --git a/src/compiler/nir/nir_opt_loop_unroll.c b/src/compiler/nir/nir_opt_loop_unroll.c
+index 9b259b59..2e6f4826 100644
+--- a/src/compiler/nir/nir_opt_loop_unroll.c
++++ b/src/compiler/nir/nir_opt_loop_unroll.c
+@@ -21,6 +21,7 @@
+  * DEALINGS IN THE SOFTWARE.
+  */
+ 
++#include <string.h>
+ #include "nir.h"
+ #include "nir_builder.h"
+ #include "nir_control_flow.h"
+@@ -1205,3 +1206,488 @@ nir_opt_loop_unroll(nir_shader *shader)
+    }
+    return progress;
+ }
++
++
++/**
++ * Partially unrolls loops whose trip count is only known at run time:
++ *
++ *    loop { header; if (!(i < n)) break; body; i += s; }
++ *
++ * becomes
++ *
++ *    loop {
++ *       header; if (!(i < n && i + (U - 1) * s < n)) break;
++ *       body; i += s; header; body; i += s; ...      (U copies, no exits)
++ *    }
++ *    loop { header; if (!(i < n)) break; body; i += s; }   (the remainder)
++ *
++ * so the copies can be scheduled together.  Checking both ends of the U
++ * iterations is valid for either sign of s as long as i + (U - 1) * s does
++ * not wrap past i, which the guard also checks.
++ */
++static bool
++is_in_loop(nir_block *block, nir_loop *loop)
++{
++   for (nir_cf_node *n = block->cf_node.parent; n; n = n->parent) {
++      if (n == &loop->cf_node)
++         return true;
++   }
++   return false;
++}
++
++static bool
++def_is_loop_invariant_depth(nir_def *def, nir_loop *loop, unsigned depth)
++{
++   if (!is_in_loop(nir_def_block(def), loop))
++      return true;
++   if (depth == 0)
++      return false;
++
++   nir_instr *instr = nir_def_instr(def);
++   switch (instr->type) {
++   case nir_instr_type_load_const:
++      return true;
++   case nir_instr_type_alu: {
++      nir_alu_instr *alu = nir_instr_as_alu(instr);
++      for (unsigned i = 0; i < nir_op_infos[alu->op].num_inputs; i++) {
++         if (!def_is_loop_invariant_depth(alu->src[i].src.ssa, loop, depth - 1))
++            return false;
++      }
++      return true;
++   }
++   case nir_instr_type_intrinsic: {
++      nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++      if (!nir_intrinsic_can_reorder(intr) ||
++          !(nir_intrinsic_infos[intr->intrinsic].flags & NIR_INTRINSIC_CAN_ELIMINATE))
++         return false;
++      for (unsigned i = 0; i < nir_intrinsic_infos[intr->intrinsic].num_srcs; i++) {
++         if (!def_is_loop_invariant_depth(intr->src[i].ssa, loop, depth - 1))
++            return false;
++      }
++      return true;
++   }
++   default:
++      return false;
++   }
++}
++
++/* defined outside the loop, or computed in it from such values only */
++static bool
++def_is_loop_invariant(nir_def *def, nir_loop *loop)
++{
++   return def_is_loop_invariant_depth(def, loop, 8);
++}
++
++/* i = phi(init, i + s) in the loop header with s loop-invariant */
++static bool
++find_iv_step(nir_def *def, nir_loop *loop, nir_scalar *step)
++{
++   if (!nir_def_is_phi(def) || def->num_components != 1 ||
++       nir_def_block(def) != nir_loop_first_block(loop))
++      return false;
++
++   nir_def *upd = NULL;
++   nir_foreach_phi_src(src, nir_def_as_phi(def)) {
++      if (is_in_loop(src->pred, loop)) {
++         if (upd)
++            return false;
++         upd = src->src.ssa;
++      }
++   }
++   if (!upd || !nir_def_is_alu(upd) || nir_def_as_alu(upd)->op != nir_op_iadd)
++      return false;
++
++   nir_alu_instr *add = nir_def_as_alu(upd);
++   for (unsigned i = 0; i < 2; i++) {
++      nir_def *s = add->src[1 - i].src.ssa;
++      if (add->src[i].src.ssa == def && add->src[i].swizzle[0] == 0 &&
++          def_is_loop_invariant(s, loop) &&
++          (!is_in_loop(nir_def_block(s), loop) || nir_def_is_const(s) ||
++           nir_def_block(s) == nir_loop_first_block(loop))) {
++         *step = nir_get_scalar(add->src[1 - i].src.ssa, add->src[1 - i].swizzle[0]);
++         return true;
++      }
++   }
++   return false;
++}
++
++struct runtime_unroll_state {
++   unsigned factor;
++   unsigned max_cost;
++};
++
++static bool
++block_has_side_effects(nir_block *block)
++{
++   nir_foreach_instr(instr, block) {
++      if (instr->type == nir_instr_type_call)
++         return true;
++      if (instr->type == nir_instr_type_intrinsic &&
++          !(nir_intrinsic_infos[nir_instr_as_intrinsic(instr)->intrinsic].flags &
++            NIR_INTRINSIC_CAN_ELIMINATE))
++         return true;
++   }
++   return false;
++}
++
++static bool
++runtime_unroll_candidate(nir_loop *loop, const struct runtime_unroll_state *st,
++                         nir_alu_instr **cond_out, unsigned *iv_src_out,
++                         nir_scalar *step_out, bool *invert_out)
++{
++   nir_loop_info *info = loop->info;
++   if (!info || info->complex_loop || info->exact_trip_count_known ||
++       loop->partially_unrolled || loop->control == nir_loop_control_dont_unroll ||
++       nir_loop_has_continue_construct(loop) ||
++       !list_is_singular(&info->loop_terminator_list) ||
++       info->instr_cost > st->max_cost ||
++       (info->max_trip_count && info->max_trip_count < st->factor))
++      return false;
++
++   nir_loop_terminator *term =
++      list_first_entry(&info->loop_terminator_list, nir_loop_terminator,
++                       loop_terminator_link);
++   if (!nir_is_trivial_loop_if(term->nif, term->break_block))
++      return false;
++
++   /* The unrolled loop runs the code before the exit test and the break path
++    * once more than the original when it leaves early.
++    */
++   foreach_list_typed(nir_cf_node, node, node, &loop->body) {
++      if (node == &term->nif->cf_node)
++         break;
++      nir_foreach_block_in_cf_node(block, node) {
++         if (block_has_side_effects(block))
++            return false;
++      }
++   }
++   foreach_list_typed(nir_cf_node, node, node,
++                      term->continue_from_then ? &term->nif->else_list
++                                               : &term->nif->then_list) {
++      nir_foreach_block_in_cf_node(block, node) {
++         if (block_has_side_effects(block))
++            return false;
++      }
++   }
++
++   /* only the terminator may leave the loop; innermost loops with a memory
++    * access and no barrier
++    */
++   bool has_load = false;
++   nir_foreach_block_in_cf_node(block, &loop->cf_node) {
++      if (block->cf_node.parent != &loop->cf_node &&
++          block->cf_node.parent->type == nir_cf_node_loop)
++         return false;
++      nir_foreach_instr(instr, block) {
++         if (instr->type == nir_instr_type_jump && block != term->break_block)
++            return false;
++         if (instr->type == nir_instr_type_tex) {
++            if (nir_tex_instr_has_implicit_derivative(nir_instr_as_tex(instr)))
++               return false;
++            has_load = true;
++         }
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++         nir_intrinsic_instr *intr = nir_instr_as_intrinsic(instr);
++         if (nir_intrinsic_infos[intr->intrinsic].flags &
++             (NIR_INTRINSIC_SUBGROUP | NIR_INTRINSIC_QUADGROUP))
++            return false;
++         switch (intr->intrinsic) {
++         case nir_intrinsic_barrier:
++            return false;
++         default: {
++            const char *name = nir_intrinsic_infos[intr->intrinsic].name;
++            /* cross-lane operations see different lanes in the copies */
++            if (strstr(name, "elect") || !strncmp(name, "read_", 5) ||
++                strstr(name, "ballot") || strstr(name, "vote") ||
++                strstr(name, "shuffle") || strstr(name, "reduce") ||
++                strstr(name, "scan") || strstr(name, "quad_") ||
++                strstr(name, "subgroup") || strstr(name, "brcst") ||
++                strstr(name, "rotate") || strstr(name, "swizzle") ||
++                strstr(name, "first_invocation") || strstr(name, "last_invocation") ||
++                strstr(name, "write_invocation"))
++               return false;
++            if (!strncmp(name, "load_global", 11) || !strncmp(name, "load_ssbo", 9) ||
++                !strncmp(name, "load_ubo", 8) || !strncmp(name, "load_shared", 11) ||
++                strstr(name, "image_load"))
++               has_load = true;
++            break;
++         }
++         }
++      }
++   }
++   if (!has_load)
++      return false;
++
++   nir_def *c = term->nif->condition.ssa;
++   bool invert = false;
++   if (!nir_def_is_alu(c))
++      return false;
++   nir_alu_instr *alu = nir_def_as_alu(c);
++   if (alu->op == nir_op_inot) {
++      invert = true;
++      if (!nir_src_is_alu(alu->src[0].src))
++         return false;
++      alu = nir_def_as_alu(alu->src[0].src.ssa);
++   }
++   if (alu->op != nir_op_ilt && alu->op != nir_op_ige &&
++       alu->op != nir_op_ult && alu->op != nir_op_uge)
++      return false;
++   if (alu->def.num_components != 1)
++      return false;
++
++   for (unsigned i = 0; i < 2; i++) {
++      nir_scalar step;
++      if (alu->src[i].swizzle[0] != 0 ||
++          !find_iv_step(alu->src[i].src.ssa, loop, &step) ||
++          !def_is_loop_invariant(alu->src[1 - i].src.ssa, loop))
++         continue;
++      if (nir_scalar_is_const(step)) {
++         int64_t s = nir_scalar_as_int(step);
++         uint64_t mag = s < 0 ? -(uint64_t)s : (uint64_t)s;
++         if (mag >= (1ull << (step.def->bit_size - 1)) / (st->factor - 1))
++            continue;
++      }
++      *cond_out = alu;
++      *iv_src_out = i;
++      *step_out = step;
++      *invert_out = invert;
++      return true;
++   }
++   return false;
++}
++
++static nir_if *
++last_if_in_list(struct exec_list *list)
++{
++   nir_if *last = NULL;
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      if (node->type == nir_cf_node_if)
++         last = nir_cf_node_as_if(node);
++   }
++   return last;
++}
++
++static void
++runtime_unroll(nir_function_impl *impl, nir_loop *loop, unsigned factor,
++               nir_alu_instr *cond, unsigned iv_src, nir_scalar step, bool invert)
++{
++   nir_shader *shader = impl->function->shader;
++   nir_loop_terminator *term =
++      list_first_entry(&loop->info->loop_terminator_list, nir_loop_terminator,
++                       loop_terminator_link);
++   bool break_on_true = !term->continue_from_then;
++
++   loop_prepare_for_unroll(loop);
++
++   /* Instructions on the continue path of the terminator go after it. */
++   nir_block *first_break_block, *first_continue_block;
++   get_first_blocks_in_terminator(term, &first_break_block, &first_continue_block);
++   nir_cf_list cont;
++   nir_cf_extract(&cont, nir_before_block(first_continue_block),
++                  nir_after_block(term->continue_from_block));
++   nir_cf_reinsert(&cont, nir_after_cf_node(&term->nif->cf_node));
++
++   nir_cf_list hdr, ifl, body;
++   nir_cf_extract(&body, nir_after_cf_node(&term->nif->cf_node),
++                  nir_after_block(nir_loop_last_block(loop)));
++   nir_cf_extract(&ifl, nir_before_cf_node(&term->nif->cf_node),
++                  nir_after_cf_node(&term->nif->cf_node));
++   nir_cf_extract(&hdr, nir_before_block(nir_loop_first_block(loop)),
++                  nir_after_block(nir_loop_last_block(loop)));
++
++   nir_loop *nl = nir_loop_create(impl);
++   nir_cf_node_insert(nir_before_cf_node(&loop->cf_node), &nl->cf_node);
++   nl->partially_unrolled = true;
++   loop->partially_unrolled = true;
++   loop->control = nir_loop_control_dont_unroll;
++
++   struct hash_table *remap = _mesa_pointer_hash_table_create(NULL);
++   nir_cf_list_clone_and_reinsert(&hdr, &nl->cf_node, nir_after_cf_list(&nl->body), remap);
++   nir_cf_list_clone_and_reinsert(&ifl, &nl->cf_node, nir_after_cf_list(&nl->body), remap);
++
++   /* Exit the unrolled loop unless all U iterations are in range. */
++   nir_if *nif = last_if_in_list(&nl->body);
++   struct hash_entry *e = _mesa_hash_table_search(remap, &cond->def);
++   nir_alu_instr *c1 = nir_def_as_alu(e->data);
++   nir_builder b = nir_builder_at(nir_before_cf_node(&nif->cf_node));
++   nir_def *iv = nir_ssa_for_alu_src(&b, c1, iv_src);
++   nir_def *step_val;
++   unsigned bits = step.def->bit_size;
++   if (nir_scalar_is_const(step)) {
++      step_val = nir_imm_intN_t(&b, nir_scalar_as_uint(step), step.def->bit_size);
++   } else {
++      nir_def *step_def = step.def;
++      if (is_in_loop(nir_def_block(step_def), loop))
++         step_def = _mesa_hash_table_search(remap, step_def)->data;
++      step_val = nir_channel(&b, step_def, step.comp);
++   }
++   nir_def *last = nir_iadd(&b, iv, nir_imul_imm(&b, step_val, factor - 1));
++   nir_def *srcs[2] = { nir_ssa_for_alu_src(&b, c1, 0), nir_ssa_for_alu_src(&b, c1, 1) };
++   srcs[iv_src] = last;
++   nir_def *c2 = nir_build_alu2(&b, c1->op, srcs[0], srcs[1]);
++   /* conditions under which the original loop continues */
++   nir_def *stay1 = &c1->def, *stay2 = c2;
++   if (invert != break_on_true) {
++      stay1 = nir_inot(&b, stay1);
++      stay2 = nir_inot(&b, stay2);
++   }
++   /* i + (U - 1) * s must not wrap past i */
++   bool is_signed = c1->op == nir_op_ilt || c1->op == nir_op_ige;
++   nir_def *fwd = is_signed ? nir_ige(&b, last, iv) : nir_uge(&b, last, iv);
++   nir_def *bwd = is_signed ? nir_ige(&b, iv, last) : nir_uge(&b, iv, last);
++   nir_def *no_wrap;
++   if (nir_scalar_is_const(step))
++      no_wrap = nir_scalar_as_int(step) >= 0 ? fwd : bwd;
++   else
++      no_wrap = nir_bcsel(&b, nir_ige_imm(&b, step_val, 0), fwd, bwd);
++   if (!nir_scalar_is_const(step))
++      no_wrap = nir_iand(&b, no_wrap,
++                         nir_ult_imm(&b, nir_iabs(&b, step_val),
++                                     (1ull << (bits - 1)) / (factor - 1)));
++   nir_def *stay = nir_iand(&b, nir_iand(&b, stay1, stay2), no_wrap);
++   nir_def *leave = nir_inot(&b, stay);
++   nir_src_rewrite(&nif->condition, break_on_true ? leave : stay);
++
++   for (unsigned k = 0; k < factor; k++) {
++      nir_cf_list_clone_and_reinsert(&body, &nl->cf_node, nir_after_cf_list(&nl->body), remap);
++      if (k + 1 < factor)
++         nir_cf_list_clone_and_reinsert(&hdr, &nl->cf_node, nir_after_cf_list(&nl->body), remap);
++   }
++   _mesa_hash_table_destroy(remap, NULL);
++
++   /* The original loop stays as the remainder. */
++   nir_cf_reinsert(&hdr, nir_after_cf_list(&loop->body));
++   nir_cf_reinsert(&ifl, nir_after_cf_list(&loop->body));
++   nir_cf_reinsert(&body, nir_after_cf_list(&loop->body));
++}
++
++static bool
++runtime_unroll_cf_list(nir_function_impl *impl, struct exec_list *list,
++                       const struct runtime_unroll_state *st)
++{
++   bool progress = false;
++   foreach_list_typed_safe(nir_cf_node, node, node, list) {
++      switch (node->type) {
++      case nir_cf_node_if: {
++         nir_if *nif = nir_cf_node_as_if(node);
++         progress |= runtime_unroll_cf_list(impl, &nif->then_list, st);
++         progress |= runtime_unroll_cf_list(impl, &nif->else_list, st);
++         break;
++      }
++      case nir_cf_node_loop: {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         if (runtime_unroll_cf_list(impl, &loop->body, st)) {
++            progress = true;
++            break;
++         }
++         nir_alu_instr *cond;
++         unsigned iv_src;
++         nir_scalar step;
++         bool invert;
++         if (runtime_unroll_candidate(loop, st, &cond, &iv_src, &step, &invert)) {
++            runtime_unroll(impl, loop, st->factor, cond, iv_src, step, invert);
++            progress = true;
++         }
++         break;
++      }
++      default:
++         break;
++      }
++   }
++   return progress;
++}
++
++static bool
++def_outside_cf_node(nir_def *def, nir_cf_node *node)
++{
++   for (nir_cf_node *n = nir_def_block(def)->cf_node.parent; n; n = n->parent) {
++      if (n == node)
++         return false;
++   }
++   return true;
++}
++
++static bool
++src_outside_if(nir_src *src, void *nif)
++{
++   return def_outside_cf_node(src->ssa, &((nir_if *)nif)->cf_node);
++}
++
++static bool
++can_hoist(nir_instr *instr)
++{
++   switch (instr->type) {
++   case nir_instr_type_alu:
++   case nir_instr_type_load_const:
++   case nir_instr_type_undef:
++      return true;
++   case nir_instr_type_intrinsic:
++      return nir_instr_can_speculate(instr);
++   default:
++      return false;
++   }
++}
++
++/* Move speculatable instructions from the first block of each branch of the
++ * ifs in an unrolled loop to before the if, so the loads of all copies can
++ * be issued together.
++ */
++static void
++hoist_from_ifs(struct exec_list *list)
++{
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      if (node->type != nir_cf_node_if)
++         continue;
++      nir_if *nif = nir_cf_node_as_if(node);
++      nir_block *firsts[2] = { nir_if_first_then_block(nif), nir_if_first_else_block(nif) };
++      for (unsigned i = 0; i < 2; i++) {
++         nir_foreach_instr_safe(instr, firsts[i]) {
++            if (can_hoist(instr) && nir_foreach_src(instr, src_outside_if, nif))
++               nir_instr_move(nir_before_cf_node(&nif->cf_node), instr);
++         }
++      }
++   }
++}
++
++static void
++hoist_in_unrolled_loops(struct exec_list *list)
++{
++   foreach_list_typed(nir_cf_node, node, node, list) {
++      if (node->type == nir_cf_node_if) {
++         hoist_in_unrolled_loops(&nir_cf_node_as_if(node)->then_list);
++         hoist_in_unrolled_loops(&nir_cf_node_as_if(node)->else_list);
++      } else if (node->type == nir_cf_node_loop) {
++         nir_loop *loop = nir_cf_node_as_loop(node);
++         if (loop->partially_unrolled && loop->control != nir_loop_control_dont_unroll)
++            hoist_from_ifs(&loop->body);
++         else
++            hoist_in_unrolled_loops(&loop->body);
++      }
++   }
++}
++
++bool
++nir_opt_loop_unroll_runtime(nir_shader *shader, unsigned factor, unsigned max_cost)
++{
++   bool progress = false;
++   struct runtime_unroll_state st = { factor, max_cost };
++   if (factor < 2)
++      return false;
++
++   nir_foreach_function_impl(impl, shader) {
++      nir_metadata_require(impl, nir_metadata_loop_analysis,
++                           shader->options->force_indirect_unrolling,
++                           (int)shader->options->force_indirect_unrolling_sampler);
++      nir_metadata_require(impl, nir_metadata_block_index);
++      if (runtime_unroll_cf_list(impl, &impl->body, &st)) {
++         nir_progress(true, impl, nir_metadata_none);
++         nir_lower_reg_intrinsics_to_ssa_impl(impl);
++         hoist_in_unrolled_loops(&impl->body);
++         progress = true;
++      } else {
++         nir_no_progress(impl);
++      }
++   }
++   return progress;
++}
+-- 
+2.55.0.windows.5
+

@@ -1,0 +1,98 @@
+From ab4b39b00499fe145af3d5ab3de156cd65bf2049 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 07:33:08 +0900
+Subject: [PATCH] nir/deref: turn array-to-pointer decay casts into array
+ derefs
+
+OpenCL C code built without optimizations decays a private array to a
+pointer to its first element before indexing it, e.g. for an initializer:
+
+  float weights[4] = {a, b, c, d};
+
+reaches NIR as
+
+  %1 = deref_var &weights (function_temp float[4])
+  %2 = deref_cast (float *)%1 (function_temp float)
+  @store_deref (%2, %a)
+  %3 = deref_ptr_as_array &(*%2)[1] (function_temp float)
+  @store_deref (%3, %b)
+  ...
+
+nir_lower_vars_to_ssa cannot see through the cast, so the array stays in
+memory and drivers lower it to scratch, while the loads that use
+deref_array directly are fine.
+
+Replace a cast of an array deref to the array's element type with a deref
+of element 0, like opt_replace_struct_wrapper_cast does for the first
+field of a struct. opt_deref_ptr_as_array then folds the ptr_as_array
+into an array deref and the variable can be promoted.
+
+A tetrahedral colour look-up kernel (rusticl on an Adreno 840) no longer
+uses scratch memory: 1.68 ms to 1.01 ms for a 1920x1080 image, same
+output.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/nir_deref.c | 38 ++++++++++++++++++++++++++++++++++++
+ 1 file changed, 38 insertions(+)
+
+diff --git a/src/compiler/nir/nir_deref.c b/src/compiler/nir/nir_deref.c
+index d2aae0e0..cd0bce56 100644
+--- a/src/compiler/nir/nir_deref.c
++++ b/src/compiler/nir/nir_deref.c
+@@ -1197,6 +1197,41 @@ opt_replace_struct_wrapper_cast(nir_builder *b, nir_deref_instr *cast)
+    return true;
+ }
+ 
++/*
++ * Converts a cast of an array to a pointer to its element type, the C
++ * array-to-pointer decay, into a deref of the first element:
++ *
++ * deref_cast (float *)ssa_5 (function_temp float);
++ * converts to
++ * deref_array &(*ssa_5)[0] (function_temp float);
++ *
++ * A ptr_as_array on the result then folds into an array deref of ssa_5.
++ */
++static bool
++opt_replace_array_decay_cast(nir_builder *b, nir_deref_instr *cast)
++{
++   nir_deref_instr *parent = nir_src_as_deref(cast->parent);
++   if (!parent)
++      return false;
++
++   if (cast->cast.align_mul > 0)
++      return false;
++
++   if (!glsl_type_is_array(parent->type))
++      return false;
++
++   if (cast->type != glsl_get_array_element(parent->type))
++      return false;
++
++   if (cast->cast.ptr_stride != glsl_get_explicit_stride(parent->type))
++      return false;
++
++   nir_deref_instr *replace = nir_build_deref_array_imm(b, parent, 0);
++   nir_def_rewrite_uses(&cast->def, &replace->def);
++   nir_deref_instr_remove_if_unused(cast);
++   return true;
++}
++
+ static bool
+ opt_deref_cast(nir_builder *b, nir_deref_instr *cast)
+ {
+@@ -1207,6 +1242,9 @@ opt_deref_cast(nir_builder *b, nir_deref_instr *cast)
+    if (opt_replace_struct_wrapper_cast(b, cast))
+       return true;
+ 
++   if (opt_replace_array_decay_cast(b, cast))
++      return true;
++
+    if (opt_remove_sampler_cast(cast))
+       return true;
+ 
+-- 
+2.55.0.windows.5
+

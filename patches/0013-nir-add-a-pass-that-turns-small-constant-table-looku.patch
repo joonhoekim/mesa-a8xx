@@ -1,0 +1,140 @@
+From 6e20dc7063453c978baa07399bd705e04d0cbf28 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 08:04:13 +0900
+Subject: [PATCH] nir: add a pass that turns small constant table lookups into
+ selects
+
+An indirect load from a small array in constant memory with an initializer,
+the usual OpenCL lookup table
+
+  __constant int offsets[8] = { 1, 1, 0, -1, -1, -1, 0, 1 };
+  int x = offsets[dir];
+
+is a memory load whose address depends on another load. When the table is
+short, a chain of compares and bcsel over the initializer values is much
+cheaper. nir_lower_small_const_arrays() does this for arrays of scalars up
+to a given length; out of bounds indices are undefined and return element 0.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/meson.build                  |  1 +
+ src/compiler/nir/nir.h                        |  1 +
+ .../nir/nir_lower_small_const_arrays.c        | 81 +++++++++++++++++++
+ 3 files changed, 83 insertions(+)
+ create mode 100644 src/compiler/nir/nir_lower_small_const_arrays.c
+
+diff --git a/src/compiler/nir/meson.build b/src/compiler/nir/meson.build
+index 24917fed..62dba69b 100644
+--- a/src/compiler/nir/meson.build
++++ b/src/compiler/nir/meson.build
+@@ -158,6 +158,7 @@ else
+   'nir_lower_clip_disable.c',
+   'nir_lower_clip_halfz.c',
+   'nir_lower_const_arrays_to_uniforms.c',
++  'nir_lower_small_const_arrays.c',
+   'nir_lower_continue_constructs.c',
+   'nir_lower_convert_alu_types.c',
+   'nir_lower_cooperative_matrix.c',
+diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
+index 3e76665c..bde8c6f6 100644
+--- a/src/compiler/nir/nir.h
++++ b/src/compiler/nir/nir.h
+@@ -6305,6 +6305,7 @@ bool nir_lower_bool_to_int32(nir_shader *shader);
+ bool nir_opt_simplify_convert_alu_types(nir_shader *shader);
+ bool nir_lower_const_arrays_to_uniforms(nir_shader *shader,
+                                         unsigned max_uniform_components);
++bool nir_lower_small_const_arrays(nir_shader *shader, unsigned max_len);
+ bool nir_lower_convert_alu_types(nir_shader *shader,
+                                  bool (*should_lower)(nir_intrinsic_instr *));
+ bool nir_lower_constant_convert_alu_types(nir_shader *shader);
+diff --git a/src/compiler/nir/nir_lower_small_const_arrays.c b/src/compiler/nir/nir_lower_small_const_arrays.c
+new file mode 100644
+index 00000000..14c76ce5
+--- /dev/null
++++ b/src/compiler/nir/nir_lower_small_const_arrays.c
+@@ -0,0 +1,81 @@
++/*
++ * Copyright 2026 Joonhoe Kim
++ * SPDX-License-Identifier: MIT
++ */
++
++/**
++ * Replaces indirect loads from small constant arrays with a bcsel chain over
++ * the initializer values.
++ *
++ * A table lookup like
++ *
++ *    __constant int offsets[8] = { ... };
++ *    int x = offsets[dir];
++ *
++ * otherwise becomes a memory load whose address depends on another load, which
++ * is far more expensive than a few compares and selects.  Out of bounds
++ * indices are undefined, they return element 0 here.
++ */
++#include "nir.h"
++#include "nir_builder.h"
++
++static bool
++lower_load(nir_builder *b, nir_intrinsic_instr *load, void *data)
++{
++   unsigned max_len = *(unsigned *)data;
++
++   if (load->intrinsic != nir_intrinsic_load_deref)
++      return false;
++
++   nir_deref_instr *deref = nir_src_as_deref(load->src[0]);
++   if (deref->deref_type == nir_deref_type_cast && nir_deref_cast_is_trivial(deref))
++      deref = nir_deref_instr_parent(deref);
++
++   if (!deref || deref->deref_type != nir_deref_type_array ||
++       nir_src_is_const(deref->arr.index))
++      return false;
++
++   nir_deref_instr *parent = nir_deref_instr_parent(deref);
++   if (parent->deref_type != nir_deref_type_var)
++      return false;
++
++   nir_variable *var = parent->var;
++   if (var->data.mode != nir_var_mem_constant)
++      return false;
++
++   if (!var->constant_initializer || var->pointer_initializer ||
++       !glsl_type_is_array(parent->type))
++      return false;
++
++   const struct glsl_type *elem = glsl_get_array_element(parent->type);
++   unsigned len = glsl_get_length(parent->type);
++   if (!glsl_type_is_scalar(elem) || load->def.num_components != 1 ||
++       len < 2 || len > max_len)
++      return false;
++
++   nir_constant *init = var->constant_initializer;
++   if (init->num_elements != len)
++      return false;
++
++   b->cursor = nir_before_instr(&load->instr);
++
++   unsigned bit_size = load->def.bit_size;
++   nir_def *index = deref->arr.index.ssa;
++   nir_def *res = nir_build_imm(b, 1, bit_size, init->elements[0]->values);
++   for (unsigned i = 1; i < len; i++) {
++      nir_def *val = nir_build_imm(b, 1, bit_size, init->elements[i]->values);
++      res = nir_bcsel(b, nir_ieq_imm(b, index, i), val, res);
++   }
++
++   nir_deref_instr *src = nir_src_as_deref(load->src[0]);
++   nir_def_replace(&load->def, res);
++   nir_deref_instr_remove_if_unused(src);
++   return true;
++}
++
++bool
++nir_lower_small_const_arrays(nir_shader *shader, unsigned max_len)
++{
++   return nir_shader_intrinsics_pass(shader, lower_load,
++                                     nir_metadata_control_flow, &max_len);
++}
+-- 
+2.55.0.windows.5
+

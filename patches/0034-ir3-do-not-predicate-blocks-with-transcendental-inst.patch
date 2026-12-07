@@ -1,0 +1,68 @@
+From 2e52b0604125b2a931a6640741cebd4cc6f24e60 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 13:01:13 +0900
+Subject: [PATCH] ir3: do not predicate blocks with transcendental instructions
+
+A predicated block is issued even when every invocation of the wave skips
+it. That is cheap for a few ALU instructions, but SFU instructions (rsq,
+sqrt, rcp, exp2, log2, sin, cos) cost far more than the branch, and a
+divergent condition is often uniform within a wave. Use a branch for such
+blocks.
+
+The case: an n-body loop that adds (g / sqrt(d)) * r only for pairs
+within range, which most waves skip entirely.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/ir3/ir3_compiler_nir.c | 27 +++++++++++++++++++++++++++
+ 1 file changed, 27 insertions(+)
+
+diff --git a/src/freedreno/ir3/ir3_compiler_nir.c b/src/freedreno/ir3/ir3_compiler_nir.c
+index 9c3cffc2..ef03d03c 100644
+--- a/src/freedreno/ir3/ir3_compiler_nir.c
++++ b/src/freedreno/ir3/ir3_compiler_nir.c
+@@ -4642,6 +4642,26 @@ instr_can_be_predicated(nir_instr *instr)
+    UNREACHABLE("Checked all cases");
+ }
+ 
++static bool
++is_sfu_alu(nir_instr *instr)
++{
++   if (instr->type != nir_instr_type_alu)
++      return false;
++
++   switch (nir_instr_as_alu(instr)->op) {
++   case nir_op_frsq:
++   case nir_op_fsqrt:
++   case nir_op_frcp:
++   case nir_op_fexp2:
++   case nir_op_flog2:
++   case nir_op_fsin:
++   case nir_op_fcos:
++      return true;
++   default:
++      return false;
++   }
++}
++
+ static bool
+ block_can_be_predicated(nir_block *block)
+ {
+@@ -4652,6 +4672,13 @@ block_can_be_predicated(nir_block *block)
+          return false;
+       }
+ 
++      /* Predicated SFU instructions are paid for even when the whole wave
++       * skips the block, and they cost far more than the branch.
++       */
++      if (is_sfu_alu(instr)) {
++         return false;
++      }
++
+       /* Limit the size of predicated blocks: even when the branch condition is
+        * divergent, it may still be uniform within a wave. When this happens for
+        * very large blocks, predication causes a large overhead because the
+-- 
+2.55.0.windows.5
+

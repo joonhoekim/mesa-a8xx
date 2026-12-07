@@ -1,0 +1,29 @@
+From 65eabc7b7aab4f2f5c59f9f471160ceb111ffd78 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 14:29:01 +0900
+Subject: [PATCH] tu: ask for a syncobj wait deadline with the msm backend
+
+Set vk_device::syncobj_wait_deadline with the msm backend, so that the
+kernel raises the GPU clock while an application blocks on a fence.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/freedreno/vulkan/tu_knl_drm_msm.cc | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/freedreno/vulkan/tu_knl_drm_msm.cc b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+index cdac45d1..b8b8a1c6 100644
+--- a/src/freedreno/vulkan/tu_knl_drm_msm.cc
++++ b/src/freedreno/vulkan/tu_knl_drm_msm.cc
+@@ -107,6 +107,7 @@ msm_device_init(struct tu_device *dev)
+    }
+ 
+    dev->vk.copy_sync_payloads = vk_drm_syncobj_copy_payloads;
++   dev->vk.syncobj_wait_deadline = true;
+    dev->fd = fd;
+ 
+    return VK_SUCCESS;
+-- 
+2.55.0.windows.5
+

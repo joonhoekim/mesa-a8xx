@@ -1,0 +1,61 @@
+From 2a5871aec98ce1ca12a41c984bd7dc993878d1da Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 6 Oct 2026 13:51:24 +0900
+Subject: [PATCH] rusticl/queue: hand work to the queue thread before the
+ application flushes
+
+Enqueued commands stay in the queue's pending list until clFlush,
+clFinish or a blocking call, so an application that enqueues a long run of
+kernels and then waits keeps the GPU idle for the whole enqueue phase,
+which ends up in its measured time. Send the pending commands to the queue
+thread every 64 commands, as long as none of them depends on a command of
+another queue or a user event; those keep going through flush(), which
+also flushes the other queues.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/gallium/frontends/rusticl/core/queue.rs | 20 +++++++++++++++++++-
+ 1 file changed, 19 insertions(+), 1 deletion(-)
+
+diff --git a/src/gallium/frontends/rusticl/core/queue.rs b/src/gallium/frontends/rusticl/core/queue.rs
+index 1a77b6bc..28745514 100644
+--- a/src/gallium/frontends/rusticl/core/queue.rs
++++ b/src/gallium/frontends/rusticl/core/queue.rs
+@@ -55,6 +55,8 @@ impl Drop for CSOWrapper<'_> {
+     }
+ }
+ 
++const QUEUE_EARLY_FLUSH_EVENTS: usize = 64;
++
+ pub struct QueueContext<'a> {
+     pub ctx: &'a PipeContext,
+     pub dev: &'static Device,
+@@ -534,7 +536,23 @@ impl Queue {
+         if self.is_profiling_enabled() {
+             e.mark_queued(self.device.screen().get_timestamp());
+         }
+-        self.state.lock().unwrap().pending.push(e);
++        let mut state = self.state.lock().unwrap();
++        state.pending.push(e);
++
++        // Let the GPU start while the application is still enqueueing. Only events that depend on
++        // nothing outside this queue go early: flush() takes care of other queues and user events.
++        if state.pending.len() >= QUEUE_EARLY_FLUSH_EVENTS
++            && state.pending.iter().all(|ev| {
++                ev.deps().iter().all(|d| match (ev.queue(), d.queue()) {
++                    (Some(a), Some(b)) => Weak::ptr_eq(a, b),
++                    _ => false,
++                })
++            })
++        {
++            let events = mem::take(&mut state.pending);
++            state.last = Arc::downgrade(events.last().unwrap());
++            let _ = state.chan_in.send(events);
++        }
+     }
+ 
+     pub fn flush(&self, wait: bool) -> CLResult<()> {
+-- 
+2.55.0.windows.5
+

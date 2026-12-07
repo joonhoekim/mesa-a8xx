@@ -1,0 +1,43 @@
+From 5fc991deb12f145428d0112fbfd688afc2b67935 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 14:57:25 +0900
+Subject: [PATCH] nir/algebraic: divide signed values by powers of two with
+ shifts
+
+idiv by 2^k was rewritten to isign(a) * (|a| >> k): an imax/imin pair for
+the sign, an iabs, a shift and a 32-bit multiply, which several backends
+expand to more instructions (three on Adreno). Rounding towards zero only
+needs 2^k - 1 added to negative dividends before an arithmetic shift:
+
+  (a + ((a >> (bits - 1)) & (2^k - 1))) >> k
+
+Four cheap operations and no multiply on any backend. The mask is built
+with iand rather than a logical shift by bits - k, so that k = 0 (a
+divisor of 1 or -1, which is_pos/neg_power_of_two accept, also as one
+component of a vector constant) gives a mask of 0.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/nir/nir_opt_algebraic.py | 5 +++--
+ 1 file changed, 3 insertions(+), 2 deletions(-)
+
+diff --git a/src/compiler/nir/nir_opt_algebraic.py b/src/compiler/nir/nir_opt_algebraic.py
+index 62f0b728..99a80589 100644
+--- a/src/compiler/nir/nir_opt_algebraic.py
++++ b/src/compiler/nir/nir_opt_algebraic.py
+@@ -223,8 +223,9 @@ optimizations = [
+    (('irem', a, 1), 0),
+    (('irem', a, -1), 0),
+    (('udiv', a, '#b(is_pos_power_of_two)'), ('ushr', a, ('find_lsb', b)), '!options->lower_bitops'),
+-   (('idiv', a, '#b(is_pos_power_of_two)'), ('imul', ('isign', a), ('ushr', ('iabs', a), ('find_lsb', b))), '!options->lower_bitops'),
+-   (('idiv', a, '#b(is_neg_power_of_two)'), ('ineg', ('imul', ('isign', a), ('ushr', ('iabs', a), ('find_lsb', ('iabs', b))))), '!options->lower_bitops'),
++   # round towards zero: add 2^k - 1 to negative dividends before the arithmetic shift
++   (('idiv', a, '#b(is_pos_power_of_two)'), ('ishr', ('iadd', a, ('iand', ('ishr', a, -1), ('iadd', b, -1))), ('find_lsb', b)), '!options->lower_bitops'),
++   (('idiv', a, '#b(is_neg_power_of_two)'), ('ineg', ('ishr', ('iadd', a, ('iand', ('ishr', a, -1), ('iadd', ('iabs', b), -1))), ('find_lsb', ('iabs', b)))), '!options->lower_bitops'),
+    (('umod', a, '#b(is_pos_power_of_two)'), ('iand', a, ('isub', b, 1)), '!options->lower_bitops'),
+    (('imod', a, '#b(is_pos_power_of_two)'), ('iand', a, ('isub', b, 1)), '!options->lower_bitops'),
+    (('imod', a, '#b(is_neg_power_of_two)'), ('bcsel', ('ieq', ('ior', a, b), b), 0, ('ior', a, b)), '!options->lower_bitops'),
+-- 
+2.55.0.windows.5
+

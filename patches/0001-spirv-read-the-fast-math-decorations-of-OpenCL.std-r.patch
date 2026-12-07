@@ -1,0 +1,33 @@
+From c05b9ee2ac0d1e52a7895a643e7f90af8f63e7d5 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 05:02:08 +0900
+Subject: [PATCH] spirv: read the fast-math decorations of OpenCL.std results
+
+handle_alu_instr() is called with w_dest = w + 1, where w_dest[0] is the
+result type and w_dest[1] the result id. It passed w_dest[2], the id of
+the extended instruction set, to vtn_handle_fp_fast_math(), so the
+FPFastMathMode and NoContraction decorations of OpenCL.std results and
+the float controls of their type were never applied.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/compiler/spirv/vtn_opencl.c | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/compiler/spirv/vtn_opencl.c b/src/compiler/spirv/vtn_opencl.c
+index f432876c..824b01ea 100644
+--- a/src/compiler/spirv/vtn_opencl.c
++++ b/src/compiler/spirv/vtn_opencl.c
+@@ -268,7 +268,7 @@ handle_alu_instr(struct vtn_builder *b, uint32_t opcode,
+ {
+    assert(w_dest);
+ 
+-   vtn_handle_fp_fast_math(b, vtn_untyped_value(b, w_dest[2]), vtn_untyped_value(b, w_src[0]));
++   vtn_handle_fp_fast_math(b, vtn_untyped_value(b, w_dest[1]), vtn_untyped_value(b, w_src[0]));
+ 
+    handle_instr(b, opcode, w_src, num_srcs, w_dest, handler);
+ 
+-- 
+2.55.0.windows.5
+

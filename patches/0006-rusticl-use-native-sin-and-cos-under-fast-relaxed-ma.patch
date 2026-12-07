@@ -1,0 +1,32 @@
+From 733a3e4bf6c411b0a0d87949aae2dcfe6a302557 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 05:01:22 +0900
+Subject: [PATCH] rusticl: use native sin and cos under fast relaxed math
+
+Set opencl_native_fast_sincos. On an Adreno 840 (freedreno) the hardware
+instructions are within 5e-7 absolute error in [-pi, pi] (2^-11 is
+required), and a Hough transform kernel that evaluates 91 angles per
+edge pixel goes from 88.4 ms to 9.1 ms. This applies to every rusticl
+driver; the accuracy was only checked on that GPU.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/gallium/frontends/rusticl/mesa/compiler/clc/spirv.rs | 1 +
+ 1 file changed, 1 insertion(+)
+
+diff --git a/src/gallium/frontends/rusticl/mesa/compiler/clc/spirv.rs b/src/gallium/frontends/rusticl/mesa/compiler/clc/spirv.rs
+index f2a46fe3..93cbf331 100644
+--- a/src/gallium/frontends/rusticl/mesa/compiler/clc/spirv.rs
++++ b/src/gallium/frontends/rusticl/mesa/compiler/clc/spirv.rs
+@@ -324,6 +324,7 @@ impl SPIRVBin {
+             clc_shader: clc_shader,
+             float_controls_execution_mode: options.float_controls.0,
+             printf: true,
++            opencl_native_fast_sincos: true,
+             capabilities: options.caps,
+             constant_addr_format: global_addr_format,
+             global_addr_format: global_addr_format,
+-- 
+2.55.0.windows.5
+

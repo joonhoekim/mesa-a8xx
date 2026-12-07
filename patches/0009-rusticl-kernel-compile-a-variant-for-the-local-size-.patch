@@ -1,0 +1,299 @@
+From 1eb60b7d071f83caa341402d6ad74cce5fae8011 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Mon, 5 Oct 2026 04:45:28 +0900
+Subject: [PATCH] rusticl/kernel: compile a variant for the local size of the
+ enqueue
+
+The optimized variant only fixes the local size when the kernel carries a
+work_group_size_hint. Most applications pass the local size to
+clEnqueueNDRangeKernel instead, so get_local_size() stays a runtime
+value: loops bounded by it are not unrolled and the address arithmetic
+around them is not folded.
+
+Keep the NIR before variant lowering and, when an enqueue uses the
+optimized path without a hint, compile a variant for its local size on
+first use. Up to 8 local sizes per kernel are kept; further sizes use the
+optimized variant as before. The base NIR is stored in the disk cache
+next to the other builds. RUSTICL_DEBUG=no_variants disables it.
+
+On an Adreno 840 (freedreno), a tiled SGEMM kernel with a 32x4 local size
+and a tile size from get_local_size(0) goes from 93 to 250 GFLOPS.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ src/gallium/frontends/rusticl/core/kernel.rs | 121 ++++++++++++++++---
+ 1 file changed, 101 insertions(+), 20 deletions(-)
+
+diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
+index 860515a8..f1a6b085 100644
+--- a/src/gallium/frontends/rusticl/core/kernel.rs
++++ b/src/gallium/frontends/rusticl/core/kernel.rs
+@@ -38,6 +38,7 @@ use std::os::raw::c_void;
+ use std::ptr;
+ use std::slice;
+ use std::sync::Arc;
++use std::sync::Mutex;
+ use std::sync::OnceLock;
+ use std::sync::Weak;
+ 
+@@ -429,8 +430,19 @@ pub enum NirKernelVariant {
+     ///  - workgroup_offsets are 0
+     ///  - local_size is info.local_size_hint
+     Optimized,
++
++    /// Like Optimized, but local_size is the one of the enqueue. Compiled on first use and kept
++    /// in one of the [`SPECIALIZED_SLOTS`] slots of the kernel.
++    Specialized(u8),
+ }
+ 
++const SPECIALIZED_SLOTS: usize = 8;
++
++struct SpecializationBase(CompilationResult);
++
++// SAFETY: the NIR is only accessed while holding the mutex around it.
++unsafe impl Send for SpecializationBase {}
++
+ impl Display for NirKernelVariant {
+     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+         // this simply prints the enum name, so that's fine
+@@ -441,6 +453,8 @@ impl Display for NirKernelVariant {
+ pub struct NirKernelBuilds {
+     default_build: NirKernelBuild,
+     optimized: Option<NirKernelBuild>,
++    spec_base: Option<Mutex<SpecializationBase>>,
++    specialized: [OnceLock<([u32; 3], NirKernelBuild)>; SPECIALIZED_SLOTS],
+ 
+     /// Compute state info with the worst-case values between available builds.
+     info: OnceLock<pipe_compute_state_object_info>,
+@@ -453,19 +467,53 @@ impl Index<NirKernelVariant> for NirKernelBuilds {
+         match index {
+             NirKernelVariant::Default => &self.default_build,
+             NirKernelVariant::Optimized => self.optimized.as_ref().unwrap_or(&self.default_build),
++            NirKernelVariant::Specialized(i) => &self.specialized[i as usize].get().unwrap().1,
+         }
+     }
+ }
+ 
+ impl NirKernelBuilds {
+-    fn new(default_build: NirKernelBuild, optimized: Option<NirKernelBuild>) -> Self {
++    fn new(
++        default_build: NirKernelBuild,
++        optimized: Option<NirKernelBuild>,
++        spec_base: Option<CompilationResult>,
++    ) -> Self {
+         Self {
+             default_build: default_build,
+             optimized: optimized,
++            spec_base: spec_base.map(|b| Mutex::new(SpecializationBase(b))),
++            specialized: Default::default(),
+             info: OnceLock::new(),
+         }
+     }
+ 
++    fn specialize(
++        &self,
++        dev: &'static Device,
++        args: &[KernelArg],
++        block: [u32; 3],
++    ) -> Option<NirKernelVariant> {
++        let base = self.spec_base.as_ref()?;
++        for (i, slot) in self.specialized.iter().enumerate() {
++            let (key, _) = slot.get_or_init(|| {
++                let mut res = base.lock().unwrap().0.clone();
++                res.nir.set_workgroup_size(block.map(|v| v as u16));
++                compile_nir_variant(
++                    &mut res,
++                    dev,
++                    NirKernelVariant::Specialized(i as u8),
++                    args,
++                    c"specialized",
++                );
++                (block, NirKernelBuild::new(dev, res))
++            });
++            if *key == block {
++                return Some(NirKernelVariant::Specialized(i as u8));
++            }
++        }
++        None
++    }
++
+     /// Calculates the worst-case compute state info between the available
+     /// builds and stores the result.
+     fn calculate_compute_state_info(&self, device: &'static Device) {
+@@ -875,7 +923,7 @@ fn compile_nir_variant(
+ 
+     let mut compute_options = nir_lower_compute_system_values_options::default();
+     compute_options.set_has_global_size(true);
+-    if variant != NirKernelVariant::Optimized {
++    if variant == NirKernelVariant::Default {
+         compute_options.set_has_base_global_invocation_id(true);
+         compute_options.set_has_base_workgroup_id(true);
+     }
+@@ -902,7 +950,7 @@ fn compile_nir_variant(
+     };
+ 
+     if nir.reads_sysval(gl_system_value::SYSTEM_VALUE_BASE_GLOBAL_INVOCATION_ID) {
+-        debug_assert_ne!(variant, NirKernelVariant::Optimized);
++        debug_assert_eq!(variant, NirKernelVariant::Default);
+         add_var(
+             nir,
+             &mut lower_state.base_global_invoc_id_loc,
+@@ -923,7 +971,7 @@ fn compile_nir_variant(
+     }
+ 
+     if nir.reads_sysval(gl_system_value::SYSTEM_VALUE_BASE_WORKGROUP_ID) {
+-        debug_assert_ne!(variant, NirKernelVariant::Optimized);
++        debug_assert_eq!(variant, NirKernelVariant::Default);
+         add_var(
+             nir,
+             &mut lower_state.base_workgroup_id_loc,
+@@ -1115,7 +1163,11 @@ fn compile_nir_remaining(
+     mut nir: NirShader,
+     args: &[KernelArg],
+     name: &CStr,
+-) -> (CompilationResult, Option<CompilationResult>) {
++) -> (
++    CompilationResult,
++    Option<CompilationResult>,
++    Option<CompilationResult>,
++) {
+     // add all API kernel args
+     let mut compiled_args: Vec<_> = (0..args.len())
+         .map(|idx| CompiledKernelArg {
+@@ -1146,6 +1198,10 @@ fn compile_nir_remaining(
+ 
+     let mut optimized = (!Platform::dbg().no_variants && (has_offsets || has_wgs_hint))
+         .then(|| default_build.clone());
++    let spec_base = (!Platform::dbg().no_variants
++        && default_build.nir.workgroup_size_variable()
++        && default_build.nir.workgroup_size_hint() == [0; 3])
++        .then(|| default_build.clone());
+ 
+     compile_nir_variant(
+         &mut default_build,
+@@ -1158,7 +1214,7 @@ fn compile_nir_remaining(
+         compile_nir_variant(optimized, dev, NirKernelVariant::Optimized, args, name);
+     }
+ 
+-    (default_build, optimized)
++    (default_build, optimized, spec_base)
+ }
+ 
+ pub struct SPIRVToNirResult {
+@@ -1173,6 +1229,7 @@ impl SPIRVToNirResult {
+         args: Vec<KernelArg>,
+         default_build: CompilationResult,
+         optimized: Option<CompilationResult>,
++        spec_base: Option<CompilationResult>,
+     ) -> Self {
+         // TODO: we _should_ be able to parse them out of the SPIR-V, but clc doesn't handle
+         //       indirections yet.
+@@ -1195,7 +1252,7 @@ impl SPIRVToNirResult {
+ 
+         Self {
+             kernel_info: kernel_info,
+-            nir_kernel_builds: NirKernelBuilds::new(default_build, optimized),
++            nir_kernel_builds: NirKernelBuilds::new(default_build, optimized, spec_base),
+         }
+     }
+ 
+@@ -1214,10 +1271,15 @@ impl SPIRVToNirResult {
+             _ => Some(CompilationResult::deserialize(&mut reader, d)?),
+         };
+ 
+-        reader
+-            .overrun
+-            .not()
+-            .then(|| SPIRVToNirResult::new(d, kernel_info, args, default_build, optimized))
++        // SAFETY: on overrun this returns 0
++        let spec_base = match unsafe { blob_read_uint8(&mut reader) } {
++            0 => None,
++            _ => Some(CompilationResult::deserialize(&mut reader, d)?),
++        };
++
++        reader.overrun.not().then(|| {
++            SPIRVToNirResult::new(d, kernel_info, args, default_build, optimized, spec_base)
++        })
+     }
+ 
+     // we can't use Self here as the nir shader might be compiled to a cso already and we can't
+@@ -1227,17 +1289,20 @@ impl SPIRVToNirResult {
+         args: &[KernelArg],
+         default_build: &CompilationResult,
+         optimized: &Option<CompilationResult>,
++        spec_base: &Option<CompilationResult>,
+     ) {
+         KernelArg::serialize(args, blob);
+         default_build.serialize(blob);
+-        match optimized {
+-            Some(variant) => {
+-                unsafe { blob_write_uint8(blob, 1) };
+-                variant.serialize(blob);
++        for build in [optimized, spec_base] {
++            match build {
++                Some(variant) => {
++                    unsafe { blob_write_uint8(blob, 1) };
++                    variant.serialize(blob);
++                }
++                None => unsafe {
++                    blob_write_uint8(blob, 0);
++                },
+             }
+-            None => unsafe {
+-                blob_write_uint8(blob, 0);
+-            },
+         }
+     }
+ }
+@@ -1267,7 +1332,8 @@ pub(super) fn convert_spirv_to_nir(
+             }
+ 
+             let (mut args, nir) = compile_nir_to_args(dev, nir, args, &dev.lib_clc)?;
+-            let (default_build, optimized) = compile_nir_remaining(dev, nir, &args, name);
++            let (default_build, optimized, spec_base) =
++                compile_nir_remaining(dev, nir, &args, name);
+ 
+             for build in [Some(&default_build), optimized.as_ref()].into_iter() {
+                 let Some(build) = build else {
+@@ -1285,7 +1351,13 @@ pub(super) fn convert_spirv_to_nir(
+                 let mut blob = blob::default();
+                 unsafe {
+                     blob_init(&mut blob);
+-                    SPIRVToNirResult::serialize(&mut blob, &args, &default_build, &optimized);
++                    SPIRVToNirResult::serialize(
++                        &mut blob,
++                        &args,
++                        &default_build,
++                        &optimized,
++                        &spec_base,
++                    );
+                     let bin = slice::from_raw_parts(blob.data, blob.size);
+                     cache.put(bin, &mut key.unwrap());
+                     blob_finish(&mut blob);
+@@ -1298,6 +1370,7 @@ pub(super) fn convert_spirv_to_nir(
+                 args,
+                 default_build,
+                 optimized,
++                spec_base,
+             ))
+         }
+     }
+@@ -1745,6 +1818,14 @@ impl Kernel {
+             } else {
+                 NirKernelVariant::Default
+             };
++            let variant =
++                if variant == NirKernelVariant::Optimized && work_group_size_hint == [0; 3] {
++                    nir_kernel_builds
++                        .specialize(ctx.dev, &args, block)
++                        .unwrap_or(variant)
++                } else {
++                    variant
++                };
+ 
+             let nir_kernel_build = &nir_kernel_builds[variant];
+             let mut exec_builder =
+-- 
+2.55.0.windows.5
+
