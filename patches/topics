@@ -34,6 +34,7 @@ Keep small arrays and lookup tables out of memory.
 array-decay-casts | nir/deref: turn array-to-pointer decay casts into array derefs
 small-const-arrays-pass | nir: add a pass that turns small constant table lookups into selects
 small-const-arrays-rusticl | rusticl: lower small constant arrays to selects
+small-const-arrays-local | nir/lower_small_const_arrays: handle tables that are local arrays
 
 ## Run-time loop unrolling
 Unroll loops whose trip count is only known at run time.

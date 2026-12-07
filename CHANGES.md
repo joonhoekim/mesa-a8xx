@@ -2,6 +2,14 @@
 
 Patches are named by their id in [`patches/topics`](patches/topics).
 
+## mesa-2026.12.08.2
+
+Mesa commit `3671c8a17809`, tree `0cf8d93ae277`. Tests: [testing/2026-12-08-2.md](testing/2026-12-08-2.md).
+
+- New patch `small-const-arrays-local` (40 patches now): a lookup table declared as a `const` array inside a
+  kernel function is turned into selects like a `__constant` one. Found with `bench/clbench`: its `nms` case
+  took nine times as long as the same pass with `__constant` tables.
+
 ## mesa-2026.12.08
 
 Mesa commit `cbedbf832bba`, tree `8e88c7e0ba31`. Tests: [testing/2026-12-08.md](testing/2026-12-08.md).

@@ -1,0 +1,371 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Joonhoe Kim <26rote@gmail.com>
+Date: Tue, 8 Dec 2026 03:00:00 +0900
+Subject: [PATCH] nir/lower_small_const_arrays: handle tables that are local
+ arrays
+
+A lookup table declared inside a function,
+
+  const int offsets[4] = { 1, 1, 0, -1 };
+  int x = offsets[dir];
+
+is not a variable in constant memory: clang emits a local array and one
+memcpy into it from a constant, and the elements are read from the local
+array. Such an array stays in memory.
+
+Treat a local array like the constant it is copied from when the memcpy
+covers the whole array and is its only write, every other use is a load
+of one element, and the memcpy dominates each of those loads. The loads
+become the same bcsel chain and the memcpy is removed. A cast that only
+adds the alignment, which clang puts between the element and the load,
+is looked through.
+
+On Adreno 840 with rusticl a non-maximum suppression pass over a
+4096x2048 image with two such tables goes from 9.17 to 1.01 ms, the time
+it takes with the tables declared __constant.
+
+Assisted-by: LLM
+Signed-off-by: Joonhoe Kim <26rote@gmail.com>
+---
+ .../nir/nir_lower_small_const_arrays.c        | 305 ++++++++++++++++--
+ 1 file changed, 281 insertions(+), 24 deletions(-)
+
+diff --git a/src/compiler/nir/nir_lower_small_const_arrays.c b/src/compiler/nir/nir_lower_small_const_arrays.c
+index 14c76ce5..7fe35a34 100644
+--- a/src/compiler/nir/nir_lower_small_const_arrays.c
++++ b/src/compiler/nir/nir_lower_small_const_arrays.c
+@@ -15,10 +15,50 @@
+  * otherwise becomes a memory load whose address depends on another load, which
+  * is far more expensive than a few compares and selects.  Out of bounds
+  * indices are undefined, they return element 0 here.
++ *
++ * The same table declared inside a function,
++ *
++ *    const int offsets[8] = { ... };
++ *
++ * is a local array that clang fills with one memcpy from a constant.  It is
++ * handled when that memcpy is its only write and every other use is a load
++ * of one element.
+  */
+ #include "nir.h"
+ #include "nir_builder.h"
+ 
++static bool
++is_small_table(const struct glsl_type *type, nir_variable *init,
++               unsigned max_len)
++{
++   if (!glsl_type_is_array(type))
++      return false;
++
++   unsigned len = glsl_get_length(type);
++   return glsl_type_is_scalar(glsl_get_array_element(type)) &&
++          len >= 2 && len <= max_len &&
++          init->constant_initializer && !init->pointer_initializer &&
++          init->constant_initializer->num_elements == len;
++}
++
++static nir_def *
++build_lookup(nir_builder *b, nir_constant *init, unsigned len,
++             nir_src *index, unsigned bit_size)
++{
++   if (nir_src_is_const(*index)) {
++      uint64_t i = nir_src_as_uint(*index);
++      return nir_build_imm(b, 1, bit_size,
++                           init->elements[i < len ? i : 0]->values);
++   }
++
++   nir_def *res = nir_build_imm(b, 1, bit_size, init->elements[0]->values);
++   for (unsigned i = 1; i < len; i++) {
++      nir_def *val = nir_build_imm(b, 1, bit_size, init->elements[i]->values);
++      res = nir_bcsel(b, nir_ieq_imm(b, index->ssa, i), val, res);
++   }
++   return res;
++}
++
+ static bool
+ lower_load(nir_builder *b, nir_intrinsic_instr *load, void *data)
+ {
+@@ -40,42 +80,259 @@ lower_load(nir_builder *b, nir_intrinsic_instr *load, void *data)
+       return false;
+ 
+    nir_variable *var = parent->var;
+-   if (var->data.mode != nir_var_mem_constant)
++   if (var->data.mode != nir_var_mem_constant ||
++       !is_small_table(parent->type, var, max_len) ||
++       load->def.num_components != 1)
+       return false;
+ 
+-   if (!var->constant_initializer || var->pointer_initializer ||
+-       !glsl_type_is_array(parent->type))
+-      return false;
++   b->cursor = nir_before_instr(&load->instr);
++   nir_def *res = build_lookup(b, var->constant_initializer,
++                               glsl_get_length(parent->type),
++                               &deref->arr.index, load->def.bit_size);
+ 
+-   const struct glsl_type *elem = glsl_get_array_element(parent->type);
+-   unsigned len = glsl_get_length(parent->type);
+-   if (!glsl_type_is_scalar(elem) || load->def.num_components != 1 ||
+-       len < 2 || len > max_len)
+-      return false;
++   nir_deref_instr *src = nir_src_as_deref(load->src[0]);
++   nir_def_replace(&load->def, res);
++   nir_deref_instr_remove_if_unused(src);
++   return true;
++}
+ 
+-   nir_constant *init = var->constant_initializer;
+-   if (init->num_elements != len)
+-      return false;
++struct local_table {
++   nir_variable *var;
++   nir_variable *init;
++   nir_intrinsic_instr *cpy;
++   bool ok;
++};
+ 
+-   b->cursor = nir_before_instr(&load->instr);
++#define MAX_LOCAL_TABLES 16
+ 
+-   unsigned bit_size = load->def.bit_size;
+-   nir_def *index = deref->arr.index.ssa;
+-   nir_def *res = nir_build_imm(b, 1, bit_size, init->elements[0]->values);
+-   for (unsigned i = 1; i < len; i++) {
+-      nir_def *val = nir_build_imm(b, 1, bit_size, init->elements[i]->values);
+-      res = nir_bcsel(b, nir_ieq_imm(b, index, i), val, res);
++static struct local_table *
++find_table(struct local_table *tables, unsigned num, nir_variable *var)
++{
++   for (unsigned i = 0; i < num; i++) {
++      if (tables[i].var == var)
++         return &tables[i];
+    }
++   return NULL;
++}
+ 
+-   nir_deref_instr *src = nir_src_as_deref(load->src[0]);
+-   nir_def_replace(&load->def, res);
+-   nir_deref_instr_remove_if_unused(src);
++static nir_variable *
++whole_var(nir_src *src, nir_variable_mode mode)
++{
++   nir_deref_instr *deref = nir_src_as_deref(*src);
++   if (!deref || deref->deref_type != nir_deref_type_var ||
++       deref->var->data.mode != mode)
++      return NULL;
++   return deref->var;
++}
++
++static bool
++cpy_dominates(nir_intrinsic_instr *cpy, nir_instr *instr)
++{
++   if (cpy->instr.block != instr->block)
++      return nir_block_dominates(cpy->instr.block, instr->block);
++
++   for (nir_instr *i = nir_instr_next(&cpy->instr); i; i = nir_instr_next(i)) {
++      if (i == instr)
++         return true;
++   }
++   return false;
++}
++
++/* clang loads elements through a cast that only adds the alignment. */
++static bool
++is_same_type_cast(nir_deref_instr *deref)
++{
++   if (deref->deref_type != nir_deref_type_cast || deref->cast.ptr_stride)
++      return false;
++
++   nir_deref_instr *parent = nir_deref_instr_parent(deref);
++   return parent && parent->type == deref->type;
++}
++
++static nir_deref_instr *
++skip_same_type_casts(nir_deref_instr *deref)
++{
++   while (is_same_type_cast(deref))
++      deref = nir_deref_instr_parent(deref);
++   return deref;
++}
++
++static bool
++elem_uses_are_loads(nir_def *elem, nir_intrinsic_instr *cpy)
++{
++   nir_foreach_use_including_if(use, elem) {
++      if (nir_src_is_if(use))
++         return false;
++
++      nir_instr *user = nir_src_use_instr(use);
++      if (user->type == nir_instr_type_deref) {
++         nir_deref_instr *cast = nir_instr_as_deref(user);
++         if (!is_same_type_cast(cast) || !elem_uses_are_loads(&cast->def, cpy))
++            return false;
++         continue;
++      }
++
++      if (user->type != nir_instr_type_intrinsic ||
++          nir_instr_as_intrinsic(user)->intrinsic != nir_intrinsic_load_deref ||
++          nir_instr_as_intrinsic(user)->def.num_components != 1 ||
++          !cpy_dominates(cpy, user))
++         return false;
++   }
+    return true;
+ }
+ 
++/* The table of a load_deref of one element of a usable local table. */
++static struct local_table *
++load_table(struct local_table *tables, unsigned num, nir_intrinsic_instr *load)
++{
++   if (load->intrinsic != nir_intrinsic_load_deref)
++      return NULL;
++
++   nir_deref_instr *deref = skip_same_type_casts(nir_src_as_deref(load->src[0]));
++   if (deref->deref_type != nir_deref_type_array)
++      return NULL;
++
++   nir_deref_instr *parent = nir_deref_instr_parent(deref);
++   if (parent->deref_type != nir_deref_type_var)
++      return NULL;
++
++   struct local_table *t = find_table(tables, num, parent->var);
++   return t && t->ok ? t : NULL;
++}
++
++static bool
++lower_local_tables(nir_function_impl *impl, unsigned max_len)
++{
++   struct local_table tables[MAX_LOCAL_TABLES];
++   unsigned num = 0;
++
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++
++         nir_intrinsic_instr *cpy = nir_instr_as_intrinsic(instr);
++         if (cpy->intrinsic != nir_intrinsic_memcpy_deref)
++            continue;
++
++         nir_variable *var = whole_var(&cpy->src[0], nir_var_function_temp);
++         if (!var)
++            continue;
++
++         struct local_table *t = find_table(tables, num, var);
++         if (t) {
++            t->ok = false;
++            continue;
++         }
++         if (num == MAX_LOCAL_TABLES)
++            continue;
++
++         nir_variable *init = whole_var(&cpy->src[1], nir_var_mem_constant);
++         bool ok = init && is_small_table(var->type, init, max_len) &&
++                   glsl_get_array_element(var->type) ==
++                      glsl_get_array_element(init->type) &&
++                   nir_src_is_const(cpy->src[2]) &&
++                   nir_src_as_uint(cpy->src[2]) ==
++                      glsl_get_length(var->type) *
++                      (glsl_get_bit_size(glsl_get_array_element(var->type)) / 8);
++
++         tables[num++] = (struct local_table){ var, init, cpy, ok };
++      }
++   }
++
++   if (!num)
++      return nir_no_progress(impl);
++
++   nir_metadata_require(impl, nir_metadata_dominance);
++
++   /* Every use other than the memcpy has to be a load of one element that
++    * the memcpy dominates.
++    */
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr(instr, block) {
++         if (instr->type != nir_instr_type_deref)
++            continue;
++
++         nir_deref_instr *deref = nir_instr_as_deref(instr);
++         if (deref->deref_type != nir_deref_type_var)
++            continue;
++
++         struct local_table *t = find_table(tables, num, deref->var);
++         if (!t || !t->ok)
++            continue;
++
++         nir_foreach_use_including_if(use, &deref->def) {
++            if (nir_src_is_if(use)) {
++               t->ok = false;
++               break;
++            }
++
++            nir_instr *user = nir_src_use_instr(use);
++            if (user == &t->cpy->instr && use == &t->cpy->src[0])
++               continue;
++
++            if (user->type != nir_instr_type_deref ||
++                nir_instr_as_deref(user)->deref_type != nir_deref_type_array) {
++               t->ok = false;
++               break;
++            }
++
++            t->ok = elem_uses_are_loads(&nir_instr_as_deref(user)->def, t->cpy);
++            if (!t->ok)
++               break;
++         }
++      }
++   }
++
++   bool progress = false;
++   nir_builder b = nir_builder_create(impl);
++
++   nir_foreach_block(block, impl) {
++      nir_foreach_instr_safe(instr, block) {
++         if (instr->type != nir_instr_type_intrinsic)
++            continue;
++
++         nir_intrinsic_instr *load = nir_instr_as_intrinsic(instr);
++         struct local_table *t = load_table(tables, num, load);
++         if (!t)
++            continue;
++
++         nir_deref_instr *src = nir_src_as_deref(load->src[0]);
++         nir_deref_instr *deref = skip_same_type_casts(src);
++         b.cursor = nir_before_instr(instr);
++         nir_def *res = build_lookup(&b, t->init->constant_initializer,
++                                     glsl_get_length(t->var->type),
++                                     &deref->arr.index, load->def.bit_size);
++         nir_def_replace(&load->def, res);
++         nir_deref_instr_remove_if_unused(src);
++         progress = true;
++      }
++   }
++
++   for (unsigned i = 0; i < num; i++) {
++      if (!tables[i].ok)
++         continue;
++
++      nir_deref_instr *dst = nir_src_as_deref(tables[i].cpy->src[0]);
++      nir_deref_instr *src = nir_src_as_deref(tables[i].cpy->src[1]);
++      nir_instr_remove(&tables[i].cpy->instr);
++      nir_deref_instr_remove_if_unused(dst);
++      nir_deref_instr_remove_if_unused(src);
++      progress = true;
++   }
++
++   return nir_progress(progress, impl, nir_metadata_control_flow);
++}
++
+ bool
+ nir_lower_small_const_arrays(nir_shader *shader, unsigned max_len)
+ {
+-   return nir_shader_intrinsics_pass(shader, lower_load,
+-                                     nir_metadata_control_flow, &max_len);
++   bool progress = false;
++
++   nir_foreach_function_impl(impl, shader)
++      progress |= lower_local_tables(impl, max_len);
++
++   progress |= nir_shader_intrinsics_pass(shader, lower_load,
++                                          nir_metadata_control_flow, &max_len);
++   return progress;
+ }
