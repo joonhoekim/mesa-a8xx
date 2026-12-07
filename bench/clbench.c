@@ -8,7 +8,9 @@
  * results. The kernels are written for this repository; they have the shape of
  * common image and matrix code:
  *
- *   nms    2D image pass with two constant tables, 128x1 local size
+ *   nms    2D image pass with two constant tables as local arrays, 128x1
+ *          local size
+ *   nmsc   the same pass with the tables as __constant arrays
  *   nms2   the same pass without the tables: the workgroup launch order
  *   gemm   tiled matrix multiply through __local memory, fixed 16x16 local
  *          size: the work-item order inside a workgroup
@@ -35,6 +37,19 @@ static const char *src =
 "   int d = dir[y * w + x] & 3;\n"
 "   int x0 = clamp(x + dx[d], 0, w - 1), y0 = clamp(y + dy[d], 0, h - 1);\n"
 "   int x1 = clamp(x - dx[d], 0, w - 1), y1 = clamp(y - dy[d], 0, h - 1);\n"
+"   float m = mag[y * w + x];\n"
+"   out[y * w + x] = (m >= mag[y0 * w + x0] && m > mag[y1 * w + x1]) ? 255 : 0;\n"
+"}\n"
+"\n"
+"__constant int cdx[4] = { 1, 1, 0, -1 };\n"
+"__constant int cdy[4] = { 0, 1, 1, 1 };\n"
+"__kernel void nmsc(__global const int *dir, __global const float *mag,\n"
+"                   __global uchar *out, int w, int h)\n"
+"{\n"
+"   int x = get_global_id(0), y = get_global_id(1);\n"
+"   int d = dir[y * w + x] & 3;\n"
+"   int x0 = clamp(x + cdx[d], 0, w - 1), y0 = clamp(y + cdy[d], 0, h - 1);\n"
+"   int x1 = clamp(x - cdx[d], 0, w - 1), y1 = clamp(y - cdy[d], 0, h - 1);\n"
 "   float m = mag[y * w + x];\n"
 "   out[y * w + x] = (m >= mag[y0 * w + x0] && m > mag[y1 * w + x1]) ? 255 : 0;\n"
 "}\n"
@@ -152,7 +167,7 @@ int main(int argc, char **argv)
    }
    cl_kernel k = clCreateKernel(pr, name, &e);
    if (e) {
-      fprintf(stderr, "usage: clbench nms|nms2|gemm|conv|idiv|idiv2 [iterations [local_x local_y]]\n");
+      fprintf(stderr, "usage: clbench nms|nmsc|nms2|gemm|conv|idiv|idiv2 [iterations [local_x local_y]]\n");
       return 2;
    }
 
