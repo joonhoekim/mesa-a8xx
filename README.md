@@ -6,8 +6,8 @@ the `mesa-*` releases of [tb323fu-linux](https://github.com/joonhoekim/tb323fu-l
 Gen 5, TB323FU), which until now were published as binaries only. This repository says what is in those binaries
 and lets you build them yourself.
 
-- **Read them:** the site built from this repository shows each patch with notes next to the code
-  (`python3 tools/site.py`, then open `_site/index.html`).
+- **Read them:** <https://joonhoekim.github.io/mesa-a8xx/> shows each patch with notes next to the code. The
+  site is built from this repository (`python3 tools/site.py`).
 - **Base:** Mesa `main` at the commit in [`BASE`](BASE) (27.0.0-devel, 2026-11-28).
 - **Releases:** the tag `source-of-mesa-2026.11.29` is what the `mesa-2026.11.29` release was built from (Mesa
   tree `cdd2daf2bf33`). Each later release is built from the tag of this repository that has the release's
