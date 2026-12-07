@@ -1,4 +1,4 @@
-From 5fc991deb12f145428d0112fbfd688afc2b67935 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 14:57:25 +0900
 Subject: [PATCH] nir/algebraic: divide signed values by powers of two with
@@ -38,6 +38,3 @@ index 62f0b728..99a80589 100644
     (('umod', a, '#b(is_pos_power_of_two)'), ('iand', a, ('isub', b, 1)), '!options->lower_bitops'),
     (('imod', a, '#b(is_pos_power_of_two)'), ('iand', a, ('isub', b, 1)), '!options->lower_bitops'),
     (('imod', a, '#b(is_neg_power_of_two)'), ('bcsel', ('ieq', ('ior', a, b), b), 0, ('ior', a, b)), '!options->lower_bitops'),
--- 
-2.55.0.windows.5
-

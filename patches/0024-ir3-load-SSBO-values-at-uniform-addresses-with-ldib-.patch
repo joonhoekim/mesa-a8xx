@@ -1,4 +1,4 @@
-From e39bfa5d037f9276f41fc8cd9125e8e5dfc932ba Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 23:10:40 +0900
 Subject: [PATCH] ir3: load SSBO values at uniform addresses with ldib, not
@@ -11,6 +11,9 @@ wave next to the per-invocation texel fetches, and on Adreno 840 these
 kernels are bound by the texture pipeline. Use ldib for non-divergent
 32-bit loads. Their immediate offset was sized for isam.v (8 bits), so
 only take this path when it fits ldib's 7 bits.
+
+This applies to every generation that loads SSBOs with isam; only the
+Adreno 840 was measured.
 
 Adreno 840, two Gaussian blur passes at a fixed work-group size:
 2.572 to 1.981 ms and 2.152 to 1.923 ms.
@@ -36,6 +39,3 @@ index 5993957b..9c3cffc2 100644
        ctx->funcs->emit_intrinsic_load_ssbo(ctx, intr, dst);
        return;
     }
--- 
-2.55.0.windows.5
-

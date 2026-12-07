@@ -1,4 +1,4 @@
-From 3319d2d9e3ab5ce6a49ef1d030f318929ef290b5 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 16:58:03 +0900
 Subject: [PATCH] tu: launch compute workgroups linearly on a8xx
@@ -35,6 +35,3 @@ index 4b7cd3ac..00d9f48f 100644
  
        crb.add(SP_PS_WAVE_CNTL(CHIP, .threadsize = THREAD64));
  
--- 
-2.55.0.windows.5
-

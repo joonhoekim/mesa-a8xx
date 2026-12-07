@@ -1,4 +1,4 @@
-From c7f870456467894a55e73c9a3e3e86d017cf20a4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 18:04:32 +0900
 Subject: [PATCH] ir3: dispatch a8xx compute shaders with shared memory in
@@ -19,10 +19,10 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 3 insertions(+), 1 deletion(-)
 
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index 96a496f0..93a18166 100644
+index 337c4e17..e08d324d 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -1216,7 +1216,9 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
+@@ -1217,7 +1217,9 @@ ir3_nir_post_finalize(struct ir3_shader *shader)
        bool progress = false;
        NIR_PASS(progress, s, ir3_nir_lower_subgroup_id_cs, shader);
  
@@ -33,6 +33,3 @@ index 96a496f0..93a18166 100644
           shader->cs.force_linear_dispatch = true;
  
        /* ir3_nir_lower_subgroup_id_cs creates extra compute intrinsics which
--- 
-2.55.0.windows.5
-

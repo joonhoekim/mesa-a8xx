@@ -1,4 +1,4 @@
-From de4da091ad3ec2f8da29a38c5e35b31c74661bb5 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 13:43:33 +0900
 Subject: [PATCH] ir3: unroll loops with run-time trip counts by four
@@ -6,7 +6,8 @@ Subject: [PATCH] ir3: unroll loops with run-time trip counts by four
 Run nir_opt_loop_unroll_runtime() once in ir3_finalize_nir() for compute
 shaders and OpenCL kernels, after an optimization loop and before the
 uniform global load lowering, so that divergence is analysed on the
-unrolled code. The graphics stages are left alone: the pass was only
+unrolled code. Four copies and a cost limit of 80 were chosen on an
+Adreno 840. The graphics stages are left alone: the pass was only
 measured on compute, and helper invocations and register pressure have
 not been looked at there.
 
@@ -16,26 +17,24 @@ known only at run time.
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---
- src/freedreno/ir3/ir3_nir.c | 6 ++++++
- 1 file changed, 6 insertions(+)
+ src/freedreno/ir3/ir3_nir.c | 7 +++++++
+ 1 file changed, 7 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_nir.c b/src/freedreno/ir3/ir3_nir.c
-index 043a10ea..96a496f0 100644
+index 043a10ea..337c4e17 100644
 --- a/src/freedreno/ir3/ir3_nir.c
 +++ b/src/freedreno/ir3/ir3_nir.c
-@@ -900,6 +900,12 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
+@@ -900,6 +900,13 @@ ir3_finalize_nir(struct ir3_compiler *compiler,
  
     OPT(s, ir3_nir_lower_image_processing);
  
-+   struct ir3_optimize_options unroll_options = {};
-+   ir3_optimize_loop(compiler, &unroll_options, s);
-+   if (mesa_shader_stage_is_compute(s->info.stage) &&
-+       OPT(s, nir_opt_loop_unroll_runtime, 4, 80))
-+      ir3_optimize_loop(compiler, &unroll_options, s);
++   if (mesa_shader_stage_is_compute(s->info.stage)) {
++      struct ir3_optimize_options loop_options = {};
++      ir3_optimize_loop(compiler, &loop_options, s);
++      if (OPT(s, nir_opt_loop_unroll_runtime, 4, 80))
++         ir3_optimize_loop(compiler, &loop_options, s);
++   }
 +
     if (compiler->gen >= 6)
        OPT(s, ir3_nir_lower_shader_clock, compiler);
  
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From 6ab68706b75f0fc325651062b1d1de2eb7da8dab Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 14:29:01 +0900
 Subject: [PATCH] vulkan/drm_syncobj: ask for a wait deadline on blocking waits
@@ -48,6 +48,3 @@ index 57de98ea..96abc005 100644
  
     int err;
     if (wait_count == 0) {
--- 
-2.55.0.windows.5
-

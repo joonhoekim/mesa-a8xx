@@ -10,6 +10,7 @@ SRC=$W/mesa
 TOTAL=$(ls "$HERE"/patches/*.patch | wc -l)
 [ $# -gt 0 ] || set -- $(seq 1 "$TOTAL")
 export LIBCLANG_PATH="/usr/lib/llvm-${LLVM:-19}/lib"
+trap 'git -C "$SRC" checkout -q -f a8xx' EXIT INT TERM
 fail=0
 for n in "$@"; do
 	git -C "$SRC" checkout -q -f "a8xx~$((TOTAL - n))"
@@ -20,5 +21,4 @@ for n in "$@"; do
 		fail=1
 	fi
 done
-git -C "$SRC" checkout -q -f a8xx
 exit $fail

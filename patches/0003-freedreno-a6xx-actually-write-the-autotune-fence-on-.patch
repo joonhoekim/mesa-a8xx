@@ -1,4 +1,4 @@
-From b585a3fde8b9b2260354a6971ed13bc8de85bdda Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Wed, 14 Oct 2026 15:54:25 +0900
 Subject: [PATCH] freedreno/a6xx: actually write the autotune fence on a7xx+
@@ -58,6 +58,3 @@ index 52eaf132..7c095ae2 100644
  }
  
  template <chip CHIP>
--- 
-2.55.0.windows.5
-

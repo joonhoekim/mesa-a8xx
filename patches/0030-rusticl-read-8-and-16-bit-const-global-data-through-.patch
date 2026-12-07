@@ -1,4 +1,4 @@
-From 83aabc9fb841482a7290b7bfea222976286cfb40 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 11:53:34 +0900
 Subject: [PATCH] rusticl: read 8- and 16-bit const global data through texel
@@ -25,7 +25,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  3 files changed, 55 insertions(+), 18 deletions(-)
 
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index 0686a745..6ef3ef0f 100644
+index ffdb3e65..7166f46e 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -145,10 +145,10 @@ enum CompiledKernelArgType {
@@ -82,7 +82,7 @@ index 0686a745..6ef3ef0f 100644
              let start = buffer.offset() + offset;
 -            let texels = (buffer.size - offset) / (4 * comps as usize);
 +            let texels = (buffer.size - offset) / (bits as usize / 8 * comps as usize);
-             start % caps.texture_buffer_offset_alignment as usize == 0
+             start % (caps.texture_buffer_offset_alignment as usize).max(1) == 0
                  && texels <= caps.max_texel_buffer_elements as usize
                  && (!unique || Self::buffer_unshared(idx, buffer, arg_values, buffer_arcs))
 @@ -1211,6 +1213,7 @@ fn compile_nir_variant(
@@ -244,6 +244,3 @@ index 7d3815be..2b5419c5 100644
      uint32_t comps[32];
      uint32_t tex[32];
      bool unique[32];
--- 
-2.55.0.windows.5
-

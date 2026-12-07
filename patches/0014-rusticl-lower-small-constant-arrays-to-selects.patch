@@ -1,4 +1,4 @@
-From f4d3b5c4616cc1f53b5a2d8b98552bf8d1cc469f Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 08:04:13 +0900
 Subject: [PATCH] rusticl: lower small constant arrays to selects
@@ -30,6 +30,3 @@ index f1a6b085..7386850c 100644
      nir_pass!(
          nir,
          nir_remove_dead_variables,
--- 
-2.55.0.windows.5
-

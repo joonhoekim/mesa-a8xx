@@ -1,4 +1,4 @@
-From 39d436853a9adc7d653c632bef083367645d0323 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 02:46:33 +0900
 Subject: [PATCH] freedreno: allow double wavesize for compute on dual-wave
@@ -84,6 +84,3 @@ index 106ae89b..dafae45a 100644
        } else if (nir->info.stage != MESA_SHADER_KERNEL) {
           /* GL has no ALLOW_VARYING_SUBGROUP_SIZE_BIT. Match Turnip's fixed-
            * subgroup-size path: set api_wavesize to IR3_DOUBLE_ONLY so
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From 1eb60b7d071f83caa341402d6ad74cce5fae8011 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 04:45:28 +0900
 Subject: [PATCH] rusticl/kernel: compile a variant for the local size of the
@@ -294,6 +294,3 @@ index 860515a8..f1a6b085 100644
  
              let nir_kernel_build = &nir_kernel_builds[variant];
              let mut exec_builder =
--- 
-2.55.0.windows.5
-

@@ -6,8 +6,8 @@ The step has to be a constant, defined outside the loop, or defined in the heade
 @ src/compiler/nir/nir_opt_loop_unroll.c | if (!info || info->complex_loop || info->exact_trip_count_known ||
 `loop->info` comes from NIR's loop analysis. Loops with a known trip count are left to `nir_opt_loop_unroll`; the `partially_unrolled` and `dont_unroll` tests keep the pass away from its own output.
 
-@ src/compiler/nir/nir_opt_loop_unroll.c | /* cross-lane operations see different lanes in the copies */
-Besides the `NIR_INTRINSIC_SUBGROUP` and `NIR_INTRINSIC_QUADGROUP` flags tested above, intrinsics are rejected by substrings of their names. The same loop sets `has_load`: a loop without a memory load is not unrolled.
+@ src/compiler/nir/nir_opt_loop_unroll.c | case nir_intrinsic_elect_any_ir3:
+The `NIR_INTRINSIC_SUBGROUP` and `NIR_INTRINSIC_QUADGROUP` flags tested above cover the generic subgroup operations; the cases listed here are driver intrinsics that work across lanes but do not carry the flags. The same switch sets `has_load` for memory and image loads: a loop without one is not unrolled.
 
 @ src/compiler/nir/nir_opt_loop_unroll.c | loop_prepare_for_unroll(loop);
 This existing helper lowers the header phis to registers, so the pieces can be cloned without repairing phis; `nir_lower_reg_intrinsics_to_ssa_impl` in the entry point rebuilds SSA. The loop is then cut into `hdr` (code before the exit test), `ifl` (the exit if) and `body` (the rest).

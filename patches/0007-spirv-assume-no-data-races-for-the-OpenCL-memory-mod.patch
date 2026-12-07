@@ -1,4 +1,4 @@
-From 74d5b780785aa4c210649fe5c6d186d1db6685cb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 04:42:32 +0900
 Subject: [PATCH] spirv: assume no data races for the OpenCL memory model
@@ -36,6 +36,3 @@ index 23fa64b4..9f71986f 100644
           break;
        case SpvMemoryModelVulkan:
           vtn_fail_if(!b->supported_capabilities.VulkanMemoryModel,
--- 
-2.55.0.windows.5
-

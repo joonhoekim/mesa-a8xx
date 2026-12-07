@@ -1,4 +1,4 @@
-From 0b5c70b4d564863bdfedc090e1d9732e0fd174fb Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 04:46:22 +0900
 Subject: [PATCH] freedreno: allocate global buffers cached-coherent
@@ -29,6 +29,3 @@ index 104072a3..334fb91d 100644
        COND(prsc->bind & PIPE_BIND_SHARED, FD_BO_SHARED) |
        COND(prsc->bind & PIPE_BIND_SCANOUT, FD_BO_SCANOUT);
  
--- 
-2.55.0.windows.5
-

@@ -3,9 +3,9 @@
 
   python3 tools/site.py [OUTDIR]        default OUTDIR: _site
 
-Sources: patches/*.patch, notes/NNNN.md (optional), the GROUPS table in patch-table.py.
+Sources: patches/*.patch, patches/topics, notes/ID.md (optional, ID as in patches/topics).
 
-notes/NNNN.md is plain paragraphs (with `code` and blank-line breaks) shown above the diff.
+notes/ID.md is plain paragraphs (with `code` and blank-line breaks) shown above the diff.
 A paragraph that starts with a line
 
   @ path/to/file.c | text
@@ -13,15 +13,13 @@ A paragraph that starts with a line
 is instead attached under the first line of that file's diff that contains `text`.
 The build fails when the anchor is not found, so notes cannot drift from the patches.
 """
-import glob, html, importlib.util, os, re, sys
+import html, os, re, shutil, sys
 
 here = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 out = os.path.abspath(sys.argv[1] if len(sys.argv) > 1 else os.path.join(here, "_site"))
-spec = importlib.util.spec_from_file_location("pt", os.path.join(here, "tools", "patch-table.py"))
-src = open(spec.origin, encoding="utf-8").read().split("\nhere = ")[0]
-ns = {}
-exec(src, ns)
-GROUPS, SCOPE = ns["GROUPS"], ns["SCOPE"]
+sys.path.insert(0, os.path.join(here, "tools"))
+import series
+
 REPO = "https://github.com/joonhoekim/mesa-a8xx"
 BASE = open(os.path.join(here, "BASE")).read().strip()
 esc = html.escape
@@ -136,8 +134,8 @@ def parse(path):
             "file": os.path.basename(path)}
 
 
-def notes_for(n):
-    p = os.path.join(here, "notes", f"{n:04d}.md")
+def notes_for(pid):
+    p = os.path.join(here, "notes", f"{pid}.md")
     intro, anchored = [], []
     if os.path.exists(p):
         for blk in re.split(r"\n\s*\n", open(p, encoding="utf-8").read().strip()):
@@ -158,21 +156,27 @@ def page(title, body, root=""):
             f"<main>{body}</main></html>")
 
 
-patches = {int(os.path.basename(f)[:4]): parse(f) for f in sorted(glob.glob(os.path.join(here, "patches", "*.patch")))}
-group_of = {n: g for g in GROUPS for n in range(g[0], g[1] + 1)}
+def anchor(title):
+    return re.sub(r"[^a-z0-9]+", "-", title.lower()).strip("-")
+
+
+topics = series.load()
+flat = [(t, p) for t in topics for p in t["patches"]]
+for t, p in flat:
+    p.update(parse(p["path"]))
+shutil.rmtree(os.path.join(out, "p"), ignore_errors=True)
 os.makedirs(os.path.join(out, "p"), exist_ok=True)
 open(os.path.join(out, "style.css"), "w", encoding="utf-8", newline="\n").write(CSS)
 
-for n, p in patches.items():
-    intro, anchored = notes_for(n)
-    g = group_of[n]
-    b = [f'<p class="mut"><a href="../index.html#g{g[0]}">{esc(g[2])}</a> · patch {n} of {len(patches)}'
-         f' · {p["date"]}</p><h1>{esc(p["subject"])}</h1>']
-    if SCOPE.get(n):
-        b.append(f'<p><span class="tag" style="margin:0">{esc(SCOPE[n])}</span></p>')
+for k, (t, p) in enumerate(flat):
+    intro, anchored = notes_for(p["id"])
+    b = [f'<p class="mut"><a href="../index.html#{anchor(t["title"])}">{esc(t["title"])}</a>'
+         f' · patch {k + 1} of {len(flat)} · {p["date"]}</p><h1>{esc(p["subject"])}</h1>']
+    if p["scope"]:
+        b.append(f'<p><span class="tag" style="margin:0">{esc(p["scope"])}</span></p>')
     b.append(f'<pre class="msg">{esc(p["body"])}</pre>')
-    for t in intro:
-        b.append(f'<div class="note">{para(t)}</div>')
+    for txt in intro:
+        b.append(f'<div class="note">{para(txt)}</div>')
     used = set()
     for f in p["files"]:
         b.append(f'<div class="file"><h3><span>{esc(f["name"])}</span>'
@@ -192,27 +196,29 @@ for n, p in patches.items():
         b.append("</table></div></div>")
     missing = [anchored[i][:2] for i in range(len(anchored)) if i not in used]
     if missing:
-        sys.exit(f"notes/{n:04d}.md: anchor not found: {missing}")
-    prev = f'<a href="{n-1:04d}.html">← {esc(patches[n-1]["subject"])}</a>' if n - 1 in patches else "<span></span>"
-    nxt = f'<a href="{n+1:04d}.html">{esc(patches[n+1]["subject"])} →</a>' if n + 1 in patches else "<span></span>"
+        sys.exit(f"notes/{p['id']}.md: anchor not found: {missing}")
+    link = lambda q, pre, post: f'<a href="{q["id"]}.html">{pre}{esc(q["subject"])}{post}</a>'
+    prev = link(flat[k - 1][1], "← ", "") if k > 0 else "<span></span>"
+    nxt = link(flat[k + 1][1], "", " →") if k + 1 < len(flat) else "<span></span>"
     b.append(f'<p class="mut">Patch file: <a href="{REPO}/blob/main/patches/{p["file"]}">{p["file"]}</a></p>')
     b.append(f'<nav class="pn">{prev}{nxt}</nav>')
-    open(os.path.join(out, "p", f"{n:04d}.html"), "w", encoding="utf-8", newline="\n").write(
+    open(os.path.join(out, "p", f"{p['id']}.html"), "w", encoding="utf-8", newline="\n").write(
         page(p["subject"], "".join(b), "../"))
 
-intro_md = open(os.path.join(here, "notes", "index.md"), encoding="utf-8").read() if os.path.exists(
-    os.path.join(here, "notes", "index.md")) else ""
-b = ["<h1>Mesa patches for Adreno 8xx compute</h1>", para(intro_md),
-     f'<p class="mut">{len(patches)} patches on Mesa main at <code>{BASE[:12]}</code>. '
+ipath = os.path.join(here, "notes", "index.md")
+b = ["<h1>Mesa patches for Adreno 8xx compute</h1>",
+     para(open(ipath, encoding="utf-8").read()) if os.path.exists(ipath) else "",
+     f'<p class="mut">{len(flat)} patches on Mesa main at <code>{BASE[:12]}</code>. '
      f'<a href="{REPO}#build">How to build</a>.</p>']
-for a, z, title, what in GROUPS:
-    b.append(f'<h2 id="g{a}">{esc(title)}</h2><p class="mut">{esc(what).replace("`", "")}</p><ul class="patches">')
-    for n in range(a, z + 1):
-        p = patches[n]
+for t in topics:
+    b.append(f'<h2 id="{anchor(t["title"])}">{esc(t["title"])}</h2>'
+             f'<p class="mut">{esc(t["what"]).replace("`", "")}</p><ul class="patches">')
+    for p in t["patches"]:
         add = sum(f["add"] for f in p["files"]); rem = sum(f["del"] for f in p["files"])
-        tag = f'<span class="tag">{esc(SCOPE[n])}</span>' if SCOPE.get(n) else ""
-        b.append(f'<li><span class="n">{n:04d}</span><span><a href="p/{n:04d}.html">{esc(p["subject"])}</a>{tag}</span>'
+        tag = f'<span class="tag">{esc(p["scope"])}</span>' if p["scope"] else ""
+        b.append(f'<li><span><a href="p/{p["id"]}.html">{esc(p["subject"])}</a>{tag}</span>'
                  f'<span class="st">+{add} −{rem}</span></li>')
     b.append("</ul>")
-open(os.path.join(out, "index.html"), "w", encoding="utf-8", newline="\n").write(page("Mesa patches for Adreno 8xx compute", "".join(b)))
-print(f"{len(patches)} patch pages in {out}")
+open(os.path.join(out, "index.html"), "w", encoding="utf-8", newline="\n").write(
+    page("Mesa patches for Adreno 8xx compute", "".join(b)))
+print(f"{len(flat)} patch pages in {out}")

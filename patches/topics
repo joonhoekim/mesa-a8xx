@@ -1,0 +1,97 @@
+# Topics of the patch series, in apply order. See tools/series.py for the format.
+
+## Fixes
+Bugs that are independent of the rest.
+fastmath-decorations | spirv: read the fast-math decorations of OpenCL.std results | fix
+fastmath-fast-bit | spirv: treat FPFastMathMode Fast as allowing everything | fix
+autotune-fence | freedreno/a6xx: actually write the autotune fence on a7xx+ | a7xx and a8xx, fix
+
+## OpenCL fast math
+Honour `-cl-fast-relaxed-math` in division, sin and cos.
+fdiv-fast | nir/scale_fdiv: leave fast-math divisions alone
+native-sincos-option | spirv: optionally lower fast-math OpenCL sin and cos to fsin/fcos
+native-sincos-rusticl | rusticl: use native sin and cos under fast relaxed math
+
+## Uniform global loads
+Load a value that every fiber reads from the same address once per wave.
+no-data-races | spirv: assume no data races for the OpenCL memory model
+uniform-global-loads | ir3: load uniform global values in one fiber
+
+## Local-size variants
+Compile an OpenCL kernel for the local size it is enqueued with.
+local-size-variants | rusticl/kernel: compile a variant for the local size of the enqueue
+
+## Buffer memory
+CPU reads of OpenCL buffers no longer go through write-combined memory.
+cached-coherent-buffers | freedreno: allocate global buffers cached-coherent
+
+## Adreno 840 scalar ALU
+A device setting.
+scalar-alu | freedreno: disable the scalar ALU on Adreno 840 | Adreno 840
+
+## Private arrays and constant tables
+Keep small arrays and lookup tables out of memory.
+array-decay-casts | nir/deref: turn array-to-pointer decay casts into array derefs
+small-const-arrays-pass | nir: add a pass that turns small constant table lookups into selects
+small-const-arrays-rusticl | rusticl: lower small constant arrays to selects
+
+## Run-time loop unrolling
+Unroll loops whose trip count is only known at run time.
+runtime-unroll-pass | nir: add a pass that partially unrolls loops with a run-time trip count
+runtime-unroll-ir3 | ir3: unroll loops with run-time trip counts by four
+
+## Signed division
+Divide by powers of two without a multiply.
+idiv-pow2 | nir/algebraic: divide signed values by powers of two with shifts
+
+## Compute dispatch order on a8xx
+Launch workgroups and work-items in linear order where that is faster.
+linear-launch-tu | tu: launch compute workgroups linearly on a8xx | a8xx
+linear-launch-freedreno | freedreno/a6xx: launch compute workgroups linearly on a8xx | a8xx
+linear-dispatch-shared | ir3: dispatch a8xx compute shaders with shared memory in linear order | a8xx
+
+## Loop strength reduction
+Replace integer multiplies in loops by induction variables.
+strength-reduce-pass | nir: add a strength reduction pass for integer multiplies in loops
+strength-reduce-ir3 | ir3: reduce the strength of integer multiplies in loops
+
+## ir3 code generation for compute
+Register pressure and SSBO loads at uniform addresses.
+more-waves | ir3: aim for more waves for a8xx compute shaders | a8xx
+ldib-uniform-ssbo | ir3: load SSBO values at uniform addresses with ldib, not isam
+
+## Store forwarding
+A load after an if that stores in both branches takes the stored value.
+if-store-forward-pass | nir: add nir_opt_if_store_forward
+if-store-forward-ir3 | ir3: forward stores at if merges to loads
+
+## Texel-buffer reads
+Read OpenCL buffers nothing writes through the texture path, which caches them.
+txf-restrict | rusticl: read const restrict global buffers through texel buffers
+txf-ir3 | ir3: read const restrict OpenCL buffers through texel buffers
+txf-const | rusticl: read const global buffers that share no buffer through texel buffers
+txf-narrow | rusticl: read 8- and 16-bit const global data through texel buffers
+txf-unwritten | rusticl: read unwritten global buffers through texel buffers without const
+
+## Double wavesize
+Let compute shaders on dual-wave GPUs use the doubled wave size.
+double-wavesize | freedreno: allow double wavesize for compute on dual-wave devices | a8xx
+
+## Unroll limit
+Unroll longer loops when that lets their loads be issued together.
+aggressive-unroll | ir3: unroll loops whose loads can be pipelined more aggressively
+
+## Predication
+Branch around expensive instructions that a wave may skip.
+no-predicate-sfu | ir3: do not predicate blocks with transcendental instructions
+
+## rusticl queue
+Start work before the application flushes.
+queue-flush | rusticl/queue: hand work to the queue thread before the application flushes
+
+## GPU clock while the CPU waits
+Tell the kernel when someone is blocked on a fence.
+wait-boost | freedreno/drm: ask for wait boost when waiting on a fence
+sync-deadline-util | util/u_sync_provider: pass a wait deadline to the kernel when asked
+sync-deadline-vulkan | vulkan/drm_syncobj: ask for a wait deadline on blocking waits
+sync-deadline-tu | tu: ask for a syncobj wait deadline with the msm backend

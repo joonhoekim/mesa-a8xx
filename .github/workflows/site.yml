@@ -16,6 +16,13 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: python3 tools/patch-table.py --check
+      - name: the patches apply to the base
+        run: |
+          git init -q /tmp/mesa
+          git -C /tmp/mesa fetch -q --depth 1 https://gitlab.freedesktop.org/mesa/mesa.git "$(cat BASE)"
+          git -C /tmp/mesa checkout -q FETCH_HEAD
+          GIT_COMMITTER_NAME=build GIT_COMMITTER_EMAIL=build@localhost             git -C /tmp/mesa am -q --committer-date-is-author-date "$PWD"/patches/*.patch
+          echo "mesa commit: $(git -C /tmp/mesa rev-parse HEAD)"
       - run: python3 tools/site.py _site
       - uses: actions/upload-pages-artifact@v3
         with:

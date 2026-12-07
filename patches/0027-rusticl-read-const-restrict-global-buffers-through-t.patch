@@ -1,4 +1,4 @@
-From 309faed038dd6210fa7dc56cc4cc64922e74c583 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 02:13:16 +0900
 Subject: [PATCH] rusticl: read const restrict global buffers through texel
@@ -45,7 +45,7 @@ index 944f3793..4290c8e3 100644
     bool has_f2i32_rtne;
  
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index 7386850c..80460fda 100644
+index 7386850c..cd81dc9b 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -145,6 +145,9 @@ enum CompiledKernelArgType {
@@ -120,7 +120,7 @@ index 7386850c..80460fda 100644
 +            let buffer = &buffer_arcs[&(buffer.as_ptr() as usize)];
 +            let start = buffer.offset() + offset;
 +            let texels = (buffer.size - offset) / (4 * comps as usize);
-+            start % caps.texture_buffer_offset_alignment as usize == 0
++            start % (caps.texture_buffer_offset_alignment as usize).max(1) == 0
 +                && texels <= caps.max_texel_buffer_elements as usize
 +        })
 +    }
@@ -430,6 +430,3 @@ index 2a737ba7..4867a57e 100644
 +};
 +
 +bool rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *state);
--- 
-2.55.0.windows.5
-

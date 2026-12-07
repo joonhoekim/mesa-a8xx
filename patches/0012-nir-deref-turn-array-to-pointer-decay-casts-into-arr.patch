@@ -1,4 +1,4 @@
-From ab4b39b00499fe145af3d5ab3de156cd65bf2049 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 07:33:08 +0900
 Subject: [PATCH] nir/deref: turn array-to-pointer decay casts into array
@@ -93,6 +93,3 @@ index d2aae0e0..cd0bce56 100644
     if (opt_remove_sampler_cast(cast))
        return true;
  
--- 
-2.55.0.windows.5
-

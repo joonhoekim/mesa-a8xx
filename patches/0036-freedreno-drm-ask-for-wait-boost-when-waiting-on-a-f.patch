@@ -1,4 +1,4 @@
-From 9170e9e907707a4c0a2a8b5aacc4c6ad5f13905e Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 10:53:52 +0900
 Subject: [PATCH] freedreno/drm: ask for wait boost when waiting on a fence
@@ -81,6 +81,3 @@ index 83af77fc..cdac45d1 100644
     if (ret) {
        if (ret == -ETIMEDOUT) {
           return VK_TIMEOUT;
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From 7a376d01e23dfcb9e439238c42c28d9d274ddc30 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 14:29:01 +0900
 Subject: [PATCH] util/u_sync_provider: pass a wait deadline to the kernel when
@@ -18,7 +18,7 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 79 insertions(+)
 
 diff --git a/src/util/u_sync_provider.c b/src/util/u_sync_provider.c
-index f211fafb..fbc4a449 100644
+index f211fafb..6df834e3 100644
 --- a/src/util/u_sync_provider.c
 +++ b/src/util/u_sync_provider.c
 @@ -5,11 +5,14 @@
@@ -42,7 +42,7 @@ index f211fafb..fbc4a449 100644
  
 +/* DRM_SYNCOBJ_WAIT_FLAGS_WAIT_DEADLINE with a deadline of 0, i.e. already due, so that the
 + * driver can raise the GPU clock for the fences being waited on. libdrm cannot pass a deadline.
-+ * Kernels before 6.5 reject the flag; then it is dropped from then on.
++ * Kernels before 6.8 reject the flag; then it is dropped from then on.
 + */
 +static int
 +drm_syncobj_wait_deadline(struct util_sync_provider *p, uint32_t *handles, uint64_t *points,
@@ -130,6 +130,3 @@ index f211fafb..fbc4a449 100644
     return drmSyncobjTimelineWait(drm_fd(p), handles, points, num_handles, timeout_nsec, flags, first_signaled);
  }
  
--- 
-2.55.0.windows.5
-

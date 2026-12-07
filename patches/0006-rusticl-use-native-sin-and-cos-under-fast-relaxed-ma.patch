@@ -1,4 +1,4 @@
-From 733a3e4bf6c411b0a0d87949aae2dcfe6a302557 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 05:01:22 +0900
 Subject: [PATCH] rusticl: use native sin and cos under fast relaxed math
@@ -27,6 +27,3 @@ index f2a46fe3..93cbf331 100644
              capabilities: options.caps,
              constant_addr_format: global_addr_format,
              global_addr_format: global_addr_format,
--- 
-2.55.0.windows.5
-

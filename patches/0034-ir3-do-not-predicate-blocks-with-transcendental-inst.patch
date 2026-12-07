@@ -1,4 +1,4 @@
-From 2e52b0604125b2a931a6640741cebd4cc6f24e60 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 13:01:13 +0900
 Subject: [PATCH] ir3: do not predicate blocks with transcendental instructions
@@ -63,6 +63,3 @@ index 9c3cffc2..ef03d03c 100644
        /* Limit the size of predicated blocks: even when the branch condition is
         * divergent, it may still be uniform within a wave. When this happens for
         * very large blocks, predication causes a large overhead because the
--- 
-2.55.0.windows.5
-

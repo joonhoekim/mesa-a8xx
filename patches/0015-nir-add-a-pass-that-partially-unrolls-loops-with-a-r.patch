@@ -1,4 +1,4 @@
-From 10429d0ad0cd629fa06cf9a5530590a0a9529dcc Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 13:42:37 +0900
 Subject: [PATCH] nir: add a pass that partially unrolls loops with a run-time
@@ -36,8 +36,8 @@ Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---
  src/compiler/nir/nir.h                 |   1 +
- src/compiler/nir/nir_opt_loop_unroll.c | 486 +++++++++++++++++++++++++
- 2 files changed, 487 insertions(+)
+ src/compiler/nir/nir_opt_loop_unroll.c | 499 +++++++++++++++++++++++++
+ 2 files changed, 500 insertions(+)
 
 diff --git a/src/compiler/nir/nir.h b/src/compiler/nir/nir.h
 index bde8c6f6..03a4cf8e 100644
@@ -52,18 +52,10 @@ index bde8c6f6..03a4cf8e 100644
  typedef enum {
     nir_move_const_undef =              BITFIELD_BIT(0),
 diff --git a/src/compiler/nir/nir_opt_loop_unroll.c b/src/compiler/nir/nir_opt_loop_unroll.c
-index 9b259b59..2e6f4826 100644
+index 9b259b59..dfb189b7 100644
 --- a/src/compiler/nir/nir_opt_loop_unroll.c
 +++ b/src/compiler/nir/nir_opt_loop_unroll.c
-@@ -21,6 +21,7 @@
-  * DEALINGS IN THE SOFTWARE.
-  */
- 
-+#include <string.h>
- #include "nir.h"
- #include "nir_builder.h"
- #include "nir_control_flow.h"
-@@ -1205,3 +1206,488 @@ nir_opt_loop_unroll(nir_shader *shader)
+@@ -1205,3 +1205,502 @@ nir_opt_loop_unroll(nir_shader *shader)
     }
     return progress;
  }
@@ -256,24 +248,38 @@ index 9b259b59..2e6f4826 100644
 +         switch (intr->intrinsic) {
 +         case nir_intrinsic_barrier:
 +            return false;
-+         default: {
-+            const char *name = nir_intrinsic_infos[intr->intrinsic].name;
-+            /* cross-lane operations see different lanes in the copies */
-+            if (strstr(name, "elect") || !strncmp(name, "read_", 5) ||
-+                strstr(name, "ballot") || strstr(name, "vote") ||
-+                strstr(name, "shuffle") || strstr(name, "reduce") ||
-+                strstr(name, "scan") || strstr(name, "quad_") ||
-+                strstr(name, "subgroup") || strstr(name, "brcst") ||
-+                strstr(name, "rotate") || strstr(name, "swizzle") ||
-+                strstr(name, "first_invocation") || strstr(name, "last_invocation") ||
-+                strstr(name, "write_invocation"))
-+               return false;
-+            if (!strncmp(name, "load_global", 11) || !strncmp(name, "load_ssbo", 9) ||
-+                !strncmp(name, "load_ubo", 8) || !strncmp(name, "load_shared", 11) ||
-+                strstr(name, "image_load"))
-+               has_load = true;
++         /* cross-lane operations without the subgroup semantic flag */
++         case nir_intrinsic_elect_any_ir3:
++         case nir_intrinsic_brcst_active_ir3:
++         case nir_intrinsic_reduce_clusters_ir3:
++         case nir_intrinsic_inclusive_scan_clusters_ir3:
++         case nir_intrinsic_exclusive_scan_clusters_ir3:
++         case nir_intrinsic_shuffle_up_uniform_ir3:
++         case nir_intrinsic_shuffle_down_uniform_ir3:
++         case nir_intrinsic_shuffle_xor_uniform_ir3:
++         case nir_intrinsic_quad_ballot_agx:
++         case nir_intrinsic_load_active_subgroup_count_agx:
++         case nir_intrinsic_load_active_subgroup_invocation_agx:
++            return false;
++         case nir_intrinsic_load_global:
++         case nir_intrinsic_load_global_bounded:
++         case nir_intrinsic_load_global_offset:
++         case nir_intrinsic_load_global_constant:
++         case nir_intrinsic_load_global_constant_offset:
++         case nir_intrinsic_load_global_constant_bounded:
++         case nir_intrinsic_load_ssbo:
++         case nir_intrinsic_load_ssbo_ir3:
++         case nir_intrinsic_load_ubo:
++         case nir_intrinsic_load_ubo_vec4:
++         case nir_intrinsic_load_shared:
++         case nir_intrinsic_load_shared_ir3:
++         case nir_intrinsic_image_load:
++         case nir_intrinsic_image_deref_load:
++         case nir_intrinsic_bindless_image_load:
++            has_load = true;
 +            break;
-+         }
++         default:
++            break;
 +         }
 +      }
 +   }
@@ -552,6 +558,3 @@ index 9b259b59..2e6f4826 100644
 +   }
 +   return progress;
 +}
--- 
-2.55.0.windows.5
-

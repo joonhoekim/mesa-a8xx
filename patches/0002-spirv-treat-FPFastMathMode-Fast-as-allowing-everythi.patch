@@ -1,4 +1,4 @@
-From ffd7ddac5808cd2219b8df66730490730e99b29b Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 06:15:10 +0900
 Subject: [PATCH] spirv: treat FPFastMathMode Fast as allowing everything
@@ -34,6 +34,3 @@ index 38c01c33..90a5d556 100644
     if (!(dec->operands[0] & SpvFPFastMathModeAllowContractMask))
        b->nb.fp_math_ctrl |= nir_fp_no_contract;
     if (!(dec->operands[0] & SpvFPFastMathModeAllowReassocMask))
--- 
-2.55.0.windows.5
-

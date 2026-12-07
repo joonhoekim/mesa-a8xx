@@ -19,6 +19,8 @@ BASE=$(cat "$HERE/BASE")
 LLVM=${LLVM:-19}
 MESA_URL=${MESA_URL:-https://gitlab.freedesktop.org/mesa/mesa.git}
 TR_URL=${TR_URL:-https://github.com/KhronosGroup/SPIRV-LLVM-Translator}
+# head of llvm_release_190 on 2026-12-07
+TR_REV=${TR_REV:-9e6288cbe275520cac96ae75c3f1db169471082f}
 
 mkdir -p "$W"
 W=$(cd "$W" && pwd)
@@ -37,18 +39,26 @@ if [ "$(cat "$W/applied" 2>/dev/null || true)" != "$STAMP" ]; then
 	git -C "$SRC" fetch -q --depth 1 "$MESA_URL" "$BASE"
 	git -C "$SRC" checkout -q -f -B a8xx FETCH_HEAD
 	git -C "$SRC" clean -fdq
-	git -C "$SRC" -c user.name=build -c user.email=build@localhost am -q "$HERE"/patches/*.patch
+	# fixed committer and dates: BASE plus patches always gives the same commit id,
+	# which is the id the built drivers report
+	GIT_COMMITTER_NAME=build GIT_COMMITTER_EMAIL=build@localhost \
+		git -C "$SRC" -c commit.gpgsign=false am -q --committer-date-is-author-date "$HERE"/patches/*.patch
 	echo "$STAMP" > "$W/applied"
 fi
-echo "mesa: $(git -C "$SRC" log --oneline -1)"
+git -C "$SRC" checkout -q -f a8xx
+COMMIT=$(git -C "$SRC" rev-parse HEAD)
+echo "mesa: $COMMIT $(git -C "$SRC" log --format=%s -1)"
 
-if [ ! -f "$T/lib/libLLVMSPIRVLib.a" ]; then
-	rm -rf "$TR"
-	git clone -q -b "llvm_release_${LLVM}0" --depth 1 "$TR_URL" "$TR"
+if [ ! -f "$T/lib/libLLVMSPIRVLib.a" ] || [ "$(cat "$T/rev" 2>/dev/null || true)" != "$TR_REV" ]; then
+	rm -rf "$TR" "$T"
+	git init -q "$TR"
+	git -C "$TR" fetch -q --depth 1 "$TR_URL" "$TR_REV"
+	git -C "$TR" checkout -q FETCH_HEAD
 	cmake -S "$TR" -B "$TR/build" -G Ninja -DCMAKE_BUILD_TYPE=Release -DBUILD_SHARED_LIBS=OFF \
 		-DCMAKE_POSITION_INDEPENDENT_CODE=ON -DLLVM_DIR="/usr/lib/llvm-$LLVM/lib/cmake/llvm" \
 		-DLLVM_SPIRV_INCLUDE_TESTS=OFF -DCMAKE_INSTALL_PREFIX="$T"
 	ninja -C "$TR/build" install
+	echo "$TR_REV" > "$T/rev"
 fi
 
 export PKG_CONFIG_PATH="$T/lib/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}"
@@ -72,4 +82,19 @@ for f in "$S/usr/lib/libvulkan_freedreno.so" "$S"/usr/lib/libRusticlOpenCL.so.*.
 	ldd "$f" | awk '{print $1}' | grep -vE 'linux-vdso|ld-linux' | tr '\n' ' '
 	echo
 done
+
+# what this build claims to be made from; the builds are not bit-for-bit reproducible
+{
+	echo "repository: $(git -C "$HERE" describe --tags --always --dirty 2>/dev/null || echo unknown)"
+	echo "mesa base: $BASE"
+	echo "mesa commit: $COMMIT"
+	echo "mesa tree: $(git -C "$SRC" rev-parse 'HEAD^{tree}')"
+	echo "translator: $TR_REV"
+	echo "llvm: $("llvm-config-$LLVM" --version)"
+	echo "rustc: $(rustc --version)"
+	echo "meson: $(meson --version)"
+	echo "cc: $(cc --version | head -1)"
+	(cd "$S" && sha256sum usr/lib/libvulkan_freedreno.so usr/lib/libRusticlOpenCL.so.*.*.*)
+} > "$S/BUILDINFO"
+cat "$S/BUILDINFO"
 echo "installed under $S"

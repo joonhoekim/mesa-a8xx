@@ -1,4 +1,4 @@
-From 816490b5a670e3cd4e9b29106e26065837c87a51 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 00:04:16 +0900
 Subject: [PATCH] nir: add nir_opt_if_store_forward
@@ -236,6 +236,3 @@ index 00000000..86d9bb12
 +
 +   return progress;
 +}
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From e6744d3b58b387d77b49afba9c532ee4afe02ec1 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 02:13:17 +0900
 Subject: [PATCH] ir3: read const restrict OpenCL buffers through texel buffers
@@ -28,6 +28,3 @@ index def7cf6f..c9026d9e 100644
  };
  
  
--- 
-2.55.0.windows.5
-

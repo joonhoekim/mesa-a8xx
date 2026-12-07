@@ -1,4 +1,4 @@
-From daa00ce73baba37b6185fe99c8e4d12e807b2ff4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 05:57:10 +0900
 Subject: [PATCH] freedreno: disable the scalar ALU on Adreno 840
@@ -19,6 +19,10 @@ Measured on an Adreno 840, scalar ALU on / off:
 
 Turning off only has_scalar_predicates recovers part of it (3.75 ms and
 7.56 ms for the first two). Other a8xx parts were not measured.
+
+has_scalar_predicates is left on: it only concerns compares of shared
+or constant values, which are rare once uniform values are no longer
+moved to shared registers.
 
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
@@ -50,6 +54,3 @@ index 227c4e53..23686849 100644
          gmem_size = 12 * 1024 * 1024,
          num_ccu = 4,
          num_slices = 2,
--- 
-2.55.0.windows.5
-

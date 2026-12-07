@@ -1,4 +1,4 @@
-From dacb12ad297587cba9fc8085c23b84422ad63a3c Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 10:22:42 +0900
 Subject: [PATCH] rusticl: read const global buffers that share no buffer
@@ -44,7 +44,7 @@ index 4290c8e3..35d13ef6 100644
     bool prefer_txf_for_restrict_global;
  
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index 80460fda..0686a745 100644
+index cd81dc9b..ffdb3e65 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -145,9 +145,10 @@ enum CompiledKernelArgType {
@@ -96,7 +96,7 @@ index 80460fda..0686a745 100644
              if arg.offset != sviews {
 @@ -603,6 +606,32 @@ impl NirKernelBuild {
              let texels = (buffer.size - offset) / (4 * comps as usize);
-             start % caps.texture_buffer_offset_alignment as usize == 0
+             start % (caps.texture_buffer_offset_alignment as usize).max(1) == 0
                  && texels <= caps.max_texel_buffer_elements as usize
 +                && (!unique || Self::buffer_unshared(idx, buffer, arg_values, buffer_arcs))
 +        })
@@ -247,6 +247,3 @@ index 4867a57e..7d3815be 100644
  };
  
  bool rusticl_lower_ro_global_to_tex(nir_shader *nir, struct rusticl_ro_tex_state *state);
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From c1f3364abca45ec69b071d4fc2837c242b7d5bf2 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 20:07:17 +0900
 Subject: [PATCH] ir3: aim for more waves for a8xx compute shaders
@@ -24,20 +24,17 @@ Signed-off-by: Joonhoe Kim <26rote@gmail.com>
  1 file changed, 4 insertions(+)
 
 diff --git a/src/freedreno/ir3/ir3_ra.c b/src/freedreno/ir3/ir3_ra.c
-index 02706b07..58043d9b 100644
+index 02706b07..555d3051 100644
 --- a/src/freedreno/ir3/ir3_ra.c
 +++ b/src/freedreno/ir3/ir3_ra.c
 @@ -2553,6 +2553,10 @@ calc_target_full_pressure(struct ir3_shader_variant *v, unsigned pressure,
     unsigned target = reg_count;
     unsigned reg_independent_max_waves =
        ir3_get_reg_independent_max_waves(v, double_threadsize);
-+   /* a8xx keeps more than max_waves waves of a compute shader in flight */
++   /* a8xx: aim for more waves than max_waves for compute */
 +   if (v->compiler->gen >= 8 && v->type == MESA_SHADER_COMPUTE &&
 +       reg_independent_max_waves == v->compiler->info->max_waves)
 +      reg_independent_max_waves *= 2;
     unsigned reg_dependent_max_waves = ir3_get_reg_dependent_max_waves(
        v->compiler, reg_count, double_threadsize);
     unsigned target_waves =
--- 
-2.55.0.windows.5
-

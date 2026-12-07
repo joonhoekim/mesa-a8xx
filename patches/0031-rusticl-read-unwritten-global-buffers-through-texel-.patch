@@ -1,4 +1,4 @@
-From de46df2274c2ef2b3cd4399cd4dccdd9c36b839f Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 14:45:31 +0900
 Subject: [PATCH] rusticl: read unwritten global buffers through texel buffers
@@ -39,7 +39,7 @@ index 35d13ef6..b12381d2 100644
     bool prefer_txf_for_restrict_global;
  
 diff --git a/src/gallium/frontends/rusticl/core/kernel.rs b/src/gallium/frontends/rusticl/core/kernel.rs
-index 6ef3ef0f..14610a6a 100644
+index 7166f46e..eb40dc4c 100644
 --- a/src/gallium/frontends/rusticl/core/kernel.rs
 +++ b/src/gallium/frontends/rusticl/core/kernel.rs
 @@ -1193,10 +1193,12 @@ fn compile_nir_variant(
@@ -57,6 +57,3 @@ index 6ef3ef0f..14610a6a 100644
                      restrict_mask |= 1 << i;
                  }
              }
--- 
-2.55.0.windows.5
-

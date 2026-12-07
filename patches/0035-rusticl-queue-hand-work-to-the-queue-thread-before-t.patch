@@ -1,4 +1,4 @@
-From 2a5871aec98ce1ca12a41c984bd7dc993878d1da Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Tue, 6 Oct 2026 13:51:24 +0900
 Subject: [PATCH] rusticl/queue: hand work to the queue thread before the
@@ -15,11 +15,11 @@ also flushes the other queues.
 Assisted-by: LLM
 Signed-off-by: Joonhoe Kim <26rote@gmail.com>
 ---
- src/gallium/frontends/rusticl/core/queue.rs | 20 +++++++++++++++++++-
- 1 file changed, 19 insertions(+), 1 deletion(-)
+ src/gallium/frontends/rusticl/core/queue.rs | 22 ++++++++++++++++++++-
+ 1 file changed, 21 insertions(+), 1 deletion(-)
 
 diff --git a/src/gallium/frontends/rusticl/core/queue.rs b/src/gallium/frontends/rusticl/core/queue.rs
-index 1a77b6bc..28745514 100644
+index 1a77b6bc..f8b77a29 100644
 --- a/src/gallium/frontends/rusticl/core/queue.rs
 +++ b/src/gallium/frontends/rusticl/core/queue.rs
 @@ -55,6 +55,8 @@ impl Drop for CSOWrapper<'_> {
@@ -31,24 +31,39 @@ index 1a77b6bc..28745514 100644
  pub struct QueueContext<'a> {
      pub ctx: &'a PipeContext,
      pub dev: &'static Device,
-@@ -534,7 +536,23 @@ impl Queue {
+@@ -253,6 +255,8 @@ impl Drop for SendableQueueContext {
+ 
+ struct QueueState {
+     pending: Vec<Arc<Event>>,
++    /// Whether a pending event depends on something outside this queue.
++    pending_has_outside_deps: bool,
+     last: Weak<Event>,
+     // `Sync` on `Sender` was stabilized in 1.72, until then, put it into our Mutex.
+     // see https://github.com/rust-lang/rust/commit/5f56956b3c7edb9801585850d1f41b0aeb1888ff
+@@ -396,6 +400,7 @@ impl Queue {
+             props_v2: props_v2,
+             state: Mutex::new(QueueState {
+                 pending: Vec::new(),
++                pending_has_outside_deps: false,
+                 last: Weak::new(),
+                 chan_in: tx_q,
+             }),
+@@ -534,12 +539,27 @@ impl Queue {
          if self.is_profiling_enabled() {
              e.mark_queued(self.device.screen().get_timestamp());
          }
 -        self.state.lock().unwrap().pending.push(e);
++        let outside_deps = !e.deps().iter().all(|d| match (e.queue(), d.queue()) {
++            (Some(a), Some(b)) => Weak::ptr_eq(a, b),
++            _ => false,
++        });
 +        let mut state = self.state.lock().unwrap();
 +        state.pending.push(e);
++        state.pending_has_outside_deps |= outside_deps;
 +
 +        // Let the GPU start while the application is still enqueueing. Only events that depend on
 +        // nothing outside this queue go early: flush() takes care of other queues and user events.
-+        if state.pending.len() >= QUEUE_EARLY_FLUSH_EVENTS
-+            && state.pending.iter().all(|ev| {
-+                ev.deps().iter().all(|d| match (ev.queue(), d.queue()) {
-+                    (Some(a), Some(b)) => Weak::ptr_eq(a, b),
-+                    _ => false,
-+                })
-+            })
-+        {
++        if state.pending.len() >= QUEUE_EARLY_FLUSH_EVENTS && !state.pending_has_outside_deps {
 +            let events = mem::take(&mut state.pending);
 +            state.last = Arc::downgrade(events.last().unwrap());
 +            let _ = state.chan_in.send(events);
@@ -56,6 +71,9 @@ index 1a77b6bc..28745514 100644
      }
  
      pub fn flush(&self, wait: bool) -> CLResult<()> {
--- 
-2.55.0.windows.5
-
+         let mut state = self.state.lock().unwrap();
+         let events = mem::take(&mut state.pending);
++        state.pending_has_outside_deps = false;
+         let mut queues = Event::deep_unflushed_queues(&events);
+ 
+         // Update last if and only if we get new events, this prevents breaking application code

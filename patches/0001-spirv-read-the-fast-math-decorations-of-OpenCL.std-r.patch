@@ -1,4 +1,4 @@
-From c05b9ee2ac0d1e52a7895a643e7f90af8f63e7d5 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 05:02:08 +0900
 Subject: [PATCH] spirv: read the fast-math decorations of OpenCL.std results
@@ -28,6 +28,3 @@ index f432876c..824b01ea 100644
  
     handle_instr(b, opcode, w_src, num_srcs, w_dest, handler);
  
--- 
-2.55.0.windows.5
-

@@ -1,4 +1,4 @@
-From a228bf748e3754d865f2b76edc7fdbe5b38f9bf4 Mon Sep 17 00:00:00 2001
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
 From: Joonhoe Kim <26rote@gmail.com>
 Date: Mon, 5 Oct 2026 06:15:10 +0900
 Subject: [PATCH] nir/scale_fdiv: leave fast-math divisions alone
@@ -33,6 +33,3 @@ index 018b2319..dfad4209 100644
        b->cursor = nir_before_instr(&alu->instr);
  
        nir_def *orig_a = nir_ssa_for_alu_src(b, alu, 0);
--- 
-2.55.0.windows.5
-
